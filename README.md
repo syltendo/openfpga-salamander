@@ -15,7 +15,7 @@ Grab the latest zip from the [Releases](https://github.com/syltendo/openfpga-sal
 ## Install
 
 1. Unzip at the root of your Pocket SD card.
-2. Build your ROMs from your own MAME sets with the mra tool (the .mra files are in `Assets/salamander/common`).
+2. Build your ROMs from your own MAME sets with the mra tool (the .mra files are in `Assets/salamander/syltendo.salamander`, next to the instance JSONs).
 3. Place the .rom files in `Assets/salamander/common`.
 
 No ROMs are included in this repo or in the release zip.
