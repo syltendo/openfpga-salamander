@@ -15,9 +15,9 @@ and 2-player simultaneous play.
 - Playable on hardware: attract with demo sound, coin/start, two
   players, service mode, flip screen. Five versions packaged:
   Salamander (version D), Salamander (version J), Salamander
-  (Tecfri license), Lifeforce (US), Lifeforce (Japan).
+  (Tecfri license), Life Force (US), Life Force (Japan).
 - Controls: Shot on B, Missile on A, Shot+Missile on X, Coin on
-  Select, Start on Start; Lifeforce (Japan) also has Power-up on Y.
+  Select, Start on Start; Life Force (Japan) also has Power-up on Y.
   DIP switches are in Core Settings; the game has no Free Play.
 - First release v0.1.0 (beta) prepared; not yet published.
 - No beta lock: this core never requires a `beta.bin`.
