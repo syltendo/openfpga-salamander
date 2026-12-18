@@ -31,8 +31,6 @@ Under Alternatives:
 - **Salamander (version J)**
 - **Salamander (Tecfri license)**
 
-Expect a few seconds of self-test when a version starts, like on the original board.
-
 ## Controls
 
 | Pocket button | Game |
@@ -62,4 +60,4 @@ The platform image is from my [pocket-platform-images](https://github.com/sylten
 
 ## About
 
-I'm not a developer. I asked an AI assistant to take charge of the technical side, and I did the hardware testing. More detail in [SALAMANDER_BUILD_NOTES.md](SALAMANDER_BUILD_NOTES.md).
+I'm not a developer. AI tools took charge of the technical side, and I did the hardware testing. More detail in [SALAMANDER_BUILD_NOTES.md](SALAMANDER_BUILD_NOTES.md).
