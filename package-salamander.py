@@ -25,6 +25,27 @@ ALTERNATIVES = ["Salamander (version J)", "Salamander (Tecfri license)"]
 BITSTREAM = "bitstream.rbf_r"  # 15 chars: APF maximum, see docstring
 assert len(BITSTREAM) <= 15
 
+
+def add_controls(path, default):
+    """Controls variable (id 20) drives dipsw[20], the button-layout
+    bit: 1 = 2-button (Salamander), 0 = 3-button (Life Force Japan:
+    Power-up/Shot/Missile on IN1 bits 4/5/6). It must be a real
+    persisted variable: the preset Default word alone does not reach
+    the core (hardware 2026-12-17: Life Force JP ran the 2-button
+    layout -- B=Power-up, A=Shot, X=Shot+Power-up, Y=nothing,
+    Missile missing)."""
+    d = json.loads(path.read_text())
+    vs = [v for v in d["interact"]["variables"] if v.get("id") != 20]
+    var = {"name": "Controls", "id": 20, "type": "list", "enabled": True,
+           "persist": True, "address": "0xfa000000", "defaultval": default,
+           "mask": "0xFFEFFFFF",
+           "options": [{"name": "2 Buttons", "value": "0x100000"},
+                       {"name": "3 Buttons", "value": "0x0"}], "value": 0}
+    idx = next((i for i, v in enumerate(vs) if v.get("id") == 1015), len(vs))
+    vs.insert(idx, var)
+    d["interact"]["variables"] = vs
+    path.write_text(json.dumps(d, indent="\t") + "\n")
+
 def dump(o):
     return json.dumps(o, indent="\t") + "\n"
 
@@ -118,6 +139,7 @@ def main(argv):
                         pin / f"{sub}{name}.json")
         shutil.copyfile(src / f"Presets/syltendo.salam3/Interact/salam3/syltendo.salam3/{src_name}.json",
                         pia / f"{sub}{name}.json")
+        add_controls(pia / f"{sub}{name}.json", 1 if "Japan" in name else 0)
         mra = mra_dir / f"{src_name}.mra"
         if not mra.exists():
             mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
