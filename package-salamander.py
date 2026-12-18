@@ -148,11 +148,14 @@ def main(argv):
         mra = mra_dir / f"{src_name}.mra"
         if not mra.exists():
             mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
-        (common / f"{name}.mra").write_text(
+        (inst / f"{sub}{name}.mra").write_text(
             mra.read_text().replace("Lifeforce", "Life Force"))
 
     rbf = core / BITSTREAM
     print(f"bitstream {rbf.stat().st_size} B md5 {hashlib.md5(rbf.read_bytes()).hexdigest()}")
+    # Guard: MRAs belong next to instance JSONs (updater auto ROM building), never in common
+    bad=[str(p) for p in stage.rglob("*.mra") if "/common/" in str(p)]
+    assert not bad, f"MRA in common: {bad}"
     if out.exists():
         out.unlink()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
