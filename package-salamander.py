@@ -69,6 +69,11 @@ def main(argv):
             shutil.copyfile(p, core / BITSTREAM)
         elif p.name != "core.json":
             shutil.copyfile(p, core / p.name)
+    # Author icon: syltendo signature (36x36, column-major,
+    # inverted-luminance uint16), same icon.bin as Gradius/Quarth.
+    # The salam3 stage tree carries the inherited Jotego icon --
+    # never ship that one.
+    shutil.copyfile(Path(__file__).parent / "icon.bin", core / "icon.bin")
     core_json = {"core": {
         "magic": "APF_VER_1",
         "metadata": {

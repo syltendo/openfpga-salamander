@@ -143,3 +143,6 @@ DEEPSEEK.md
 # cabinet parser native test binaries
 modules/jtframe/verilator/tests/cabinet/cabinet_test
 modules/jtframe/verilator/tests/cabinet/cabinet_pack
+
+# syltendo author icon for Pocket packaging
+!/icon.bin
