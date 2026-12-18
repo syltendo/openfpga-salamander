@@ -10,12 +10,26 @@ with a different memory map, different sound hardware (Z80 + YM2151 +
 K007232 sample chip + VLM5030 speech, instead of the K005289/K005290 pair),
 and 2-player simultaneous play.
 
-## Status (2026-11-28)
+## Status (2026-12-17)
 
-- First Pocket build compiles clean on CI (bitstream `jtsalamand.rbf_r`).
-- ROM build and card packaging come next; the core has **not** been
-  hardware-tested yet.
+- Playable on hardware: attract with demo sound, coin/start, two
+  players, service mode, flip screen. Five versions packaged:
+  Salamander (version D), Life Force (US) and Life Force (Japan)
+  in the main menu; Salamander (version J) and Salamander
+  (Tecfri license) under Alternatives.
+- Controls: Shot on B, Missile on A, Shot+Missile on X, Coin on
+  Select, Start on Start; Life Force (Japan) also has Power-up on Y.
+  DIP switches are in Core Settings; the game has no Free Play.
+- First release v0.1.0 (beta) prepared; not yet published.
 - No beta lock: this core never requires a `beta.bin`.
+- Packaging: the bitstream file must be named `bitstream.rbf_r`.
+  Analogue's APF documentation caps `cores[].filename` in
+  `core.json` at 15 characters; `salamander.rbf_r` is 16, and
+  PocketOS then fails to launch the core with "can't find
+  bitstream" (confirmed on hardware 2026-12-17 — the same
+  bitstream launches fine as `bitstream.rbf_r`, exactly 15).
+  `package-salamander.py` at the repository root builds the
+  release package with the correct name.
 
 ## Disclosure — built with an AI assistant
 

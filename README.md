@@ -1,98 +1,65 @@
-# JTCORES FPGA Arcade Hardware by Jose Tejada (@topapate)
+# Salamander Pocket
 
-You can show your appreciation through
-* [Patreon](https://patreon.com/jotego)
-* [Paypal](https://paypal.me/topapate)
-* [Github](https://github.com/sponsors/jotego)
+Konami's Salamander (GX587, 1986) for the Analogue Pocket. Two players at once, like the original board.
 
-Yes, you always wanted to have an arcade board at home. First you couldn't get it because your parents somehow did not understand you. Then you grow up and your wife doesn't understand you either. Don't worry, JT cores are here to the rescue.
+A quick word on the names, because it's confusing: Salamander was exported and reworked for the West under the title Life Force. Konami then developed its own Japanese Life Force, reworking the levels and bringing in the Gradius power-up system. That's why you'll find both Life Force versions here, and why the Japanese one plays like a distinct game.
 
-I hope you will have as much fun with this project as I had while working on it!
+This is a new jtframe core based on the GX400-Friends team's work, built on Jotego's jtframe framework, with Andrea Bogazzi's Nemesis core as the starting plumbing.
 
-## Wanna play?
+**Status: beta.** It runs and plays on my Pocket. It has not been tested over a full playthrough, so I can't guarantee everything works perfectly. Feedback is welcome.
 
-You can find the list of supported games in [jtbin/game_list](https://github.com/jotego/jtbin/blob/master/game_list.md). That list is actually an output of the source code of this repository and gets updated every release. There are 1250+ supported titles at the moment ( September 2026 ).
+## Download
 
-The compiled versions for some FPGA platforms are in [JTBIN](https://github.com/jotego/jtbin). Most cores are released early for [patrons](https://patreon.com/jotego) so check it out too. [JTFRAME](modules/jtframe/README.md) supports more FPGA platforms than the ones publised in JTBIN. You are welcome to compile the cores for the other platforms. Distribution of the core binary files together with copyrighted ROM files is not permitted.
+Grab the latest zip from the [Releases](https://github.com/syltendo/openfpga-salamander/releases) page.
 
-# Compilation - JTFRAME
+## Install
 
-Refer to [JTFRAME](modules/jtframe/README.md) for compilation instructions and general information about how the cores are organized.
+1. Unzip at the root of your Pocket SD card.
+2. Build your ROMs from your own MAME sets with the mra tool (the .mra files are in `Assets/salamander/common`).
+3. Place the .rom files in `Assets/salamander/common`.
 
-## Private Support Files
+No ROMs are included in this repo or in the release zip.
 
-Set the `JOTEGO` environment variable to the directory used for private JTCORES support files, including core-regression and scene-regression data used by privately run GitHub Actions. Scene data is stored below `$JOTEGO/scenes/<core-name>/<set-name>`.
+## Versions
 
-When `jtsim -s <scene>` is run from a core verification folder such as `cores/rastan/ver/rbisland`, it requires `JOTEGO` and creates `scenes` as a symbolic link to `$JOTEGO/scenes/rastan/rbisland`. Define `JOTEGO` before running scene simulations.
+In the main menu:
 
-Master branch health:
-[![Compile all MiSTer cores](https://github.com/jotego/jtcores/actions/workflows/compile_mister.yaml/badge.svg)](https://github.com/jotego/jtcores/actions/workflows/compile_mister.yaml)
-[![Verilator linter](https://github.com/jotego/jtcores/actions/workflows/linter.yaml/badge.svg)](https://github.com/jotego/jtcores/actions/workflows/linter.yaml)
-[![Unit tests](https://github.com/jotego/jtcores/actions/workflows/simunit.yaml/badge.svg)](https://github.com/jotego/jtcores/actions/workflows/simunit.yaml)
+- **Salamander (version D)**
+- **Life Force (US)**
+- **Life Force (Japan)** — a distinct game, with its own Power-up button
 
-# Schematics
+Under Alternatives:
 
-Some core have KiCAD schematics for the arcade PCB. This is part of the core research effort and it is important on its own. The schematics folders are called *sch* and can be found in some core folders.
+- **Salamander (version J)**
+- **Salamander (Tecfri license)**
 
-All schematics use the same set of symbol components from [JTKICAD](modules/jtkicad/README.md)
+## Controls
 
-## Troubleshooting
+| Pocket button | Game |
+|---|---|
+| B | Shot |
+| A | Missile |
+| X | Shot + Missile |
+| Y | Power-up (Life Force Japan only) |
+| Select | Coin |
+| Start | Start |
 
-* If you have in-game problems, please read the text file specific to that core. Sometimes it's just that the games has more buttons than you think
-* Continue the game: some early arcade games require you to hold the fire button while pressing 1P to continue
+## Core settings
 
-## Keyboard
+- Coinage, Lives, Coin Slot(s), Max Credit(s), Difficulty, Demo Sounds, Flip Screen, Service Mode, Cabinet — the arcade DIP switches.
+- **Controls** — 2 Buttons, or 3 Buttons for Life Force (Japan)'s Power-up. Set correctly by default for each version.
 
-For MiST and MiSTer: games can be controlled with both game pads and keyboard. The keyboard follows the same layout as MAME's default.
+One thing to know: the original game has no Free Play setting, so coins it is. Changing a setting restarts the game, like flipping a DIP switch on the real board.
 
-    F2      Service mode
-    F3      Game reset
-    T       Tilt
-    P       Pause (in some games, you can disable the credits screen by pressing 1P)
-    1,2,3,4 1P..4O start buttons
-    5,6     Left and right coin inputs
-    9       Service
+## Credits
 
-    cursors 1P direction
-    CTRL    1P button 1
-    ALT     1P button 2
-    space   1P button 3
+The core itself is NOT mine:
+- GX400-Friends (LMN-san, OScherler, Raki) — the original GX400-family core work this is based on.
+- Jotego — the jtframe framework.
+- Andrea Bogazzi — the Nemesis core used as the starting plumbing.
 
-    R,F,G,D 2P direction
-    Q,S,A   2P buttons 3,2 and 1
+The platform image is from my [pocket-platform-images](https://github.com/syltendo/pocket-platform-images) pack.
 
-# Credits
+## About
 
-Jose Tejada Gomez. Twitter @topapate
-The project is hosted in http://www.github.com/jotego/jtcores
-License: GPL3, you are obligued to publish your code if you use mine
-
-
-Thank you all!
-```
-+--------------------------------------------------------------------------------+
-|oooooooooooooooooooooooooooooooooo+++++++++++ooooooooooooooooooooooooooooooooooo|
-|ooooooooooooooooooooooooooooooooo+. .    . .+ooooooooooooooooooooooooooooooooooo|
-|ooooooooooooooooooooooooooooooooo~         :o++ooooooooooooooooooooooooooooooooo|
-|oooooooooooooooooooooooooooo+ooo+.        .++.:oo+oo+oooooo+o+oo+oooooo++ooooooo|
-|ooooooooooooooooooooooooo+.......          .. .............................:oooo|
-|oooooooooooooooooooooooo+.                                                .+o+oo|
-|oooooooooooooooooooooooo:                                                 :o:.+o|
-|ooooooooooooooooooooooo+.                                                .++.:oo|
-|ooooooooooooooooooooooo:.....           ...........          ....... ....:o~.+oo|
-|oooooooooooooooooooooooo+++++~         ~+++:++:++++.         ++++++++++++++.+ooo|
-|oooooooooooooooooooooooooo+:~         .++.~:::::::.         .o+.~:::::::::::+ooo|
-|oooooooooooooooooooooooooooo:         :o~.+oooooo+.         ++.~oooooooooooooooo|
-|ooo~........~oooooooooooooo+.        .++.:ooooooo+         ~o:.+oooooooooooooooo|
-|oo:         ~o++ooooooooooo.         +o~.ooooooo+.        .++.~ooooooooooooooooo|
-|oo.         :+.:ooooooooo+.         ~o+.+ooooooo:         ~o:.+ooooooooooooooooo|
-|oo.         ...~:::::::..          .++.~ooooooo+.        .o+.:oooooooooooooooooo|
-|oo~                               ~o+..+ooooooo~         +o~.+oooooooooooooooooo|
-|oo+.                           .~+o+..+ooooooo+.        .o+.+ooooooooooooooooooo|
-|oooo~.                       .:+o+..:+oooooooo.         +o..oooooooooooooooooooo|
-|ooooo+:...              ..~:+++:..:+ooooooooo+         .o+.+oooooooooooooooooooo|
-|ooooooo+++::::::::::++++++++~~.~++ooooooooooo+:+:::::+:++.~ooooooooooooooooooooo|
-|ooooooooo+++:::::::::~:~~~~:++oooooooooooooooooo+::::~::~.+ooooooooooooooooooooo|
-|oooooooooooooo+o+oo++++o+ooooooooooooooooooooooo+o+++o++o+oooooooooooooooooooooo|
-+--------------------------------------------------------------------------------+
-```
+I'm not a developer. AI tools took charge of the technical side, and I did the hardware testing. More detail in [SALAMANDER_BUILD_NOTES.md](SALAMANDER_BUILD_NOTES.md).

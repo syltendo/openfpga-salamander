@@ -131,8 +131,13 @@ wire        dipsw1_rd, io1_rd;
 reg  [ 7:0] outlatch, intlatch, soundlatch;
 wire        syscfg_wr, sndlatch_wr;
 
-// interrupts: intlatch bit 0 enables IRQ1 (level 1, frame parity / 256V),
-// bit 1 enables IRQ2 (level 2, vblank) -- MAME salamand_intlatch_w.
+// interrupts: intlatch bit 0 enables the vblank IRQ (level 2), bit 1 the
+// frame-parity / 256V IRQ (level 1) -- MiSTer Salamander_cpu assignment.
+// MAME names the same bits irq1/irq2 but only generates the vblank IRQ
+// (level 1) for salamand; the game only ever sets bit 0 (ori.w #1 on the
+// latch shadow) and acks by clearing both bits, so bit 0 must be vblank.
+// The previous hybrid (bit 0 = 256V, bit 1 = vblank) gave the game a
+// 30 Hz frame-parity IRQ instead of the 60 Hz vblank IRQ.
 wire        irq1_en, irq2_en;
 reg         vblank_z, v256_z;
 reg         irq1_pending, irq2_pending;
@@ -224,11 +229,12 @@ assign sndcode = soundlatch;
 // Pending flags follow Salamander_cpu: a flag is set by its source edge
 // while enabled, and held cleared while its enable bit is low (the game
 // acknowledges by writing the latch). Sources: vblank rising edge for
-// IRQ2, 256V (frame parity) rising edge for IRQ1.
+// IRQ2 (intlatch bit 0), 256V (frame parity) rising edge for IRQ1
+// (intlatch bit 1).
 // ---------------------------------------------------------------------------
 
-assign irq1_en = intlatch[0];
-assign irq2_en = intlatch[1];
+assign irq2_en = intlatch[0];
+assign irq1_en = intlatch[1];
 
 always @(posedge clk) begin
     if( rst ) begin
@@ -285,14 +291,22 @@ end
 assign dipsw1_rd = io0_cs & ( cpu_addr[2:1] == 2'd1 );
 assign io1_rd = io1_cs;
 
+// NOTE: dipsw1_rd / io1_rd are active-HIGH, unlike the _n chip selects
+// above them. They must not sit in the case(1'b0) mux as-is: that mux
+// matches the first signal that is 0, so an active-high read strobe
+// matched precisely when it was NOT selected, and every IN0/IN1/DSW
+// read returned dipsw[7:0] (DSW0 read returned in1). That was the
+// root cause of dead DIP settings, dead coin/start and silent attract
+// on hardware, proven by the full-sim IO-read log (din=fff0 for IN0
+// while in0=60). Invert them into the mux instead.
 always @(*) begin
 	case( 1'b0 )
 		rom_cs_n:       cpu_din = main_data;
 		workram_cs_n:   cpu_din = { ram_hi_dout, ram_lo_dout };
 		palram_cs_n:    cpu_din = { 8'hff, cpu_addr[1] ? pal_cpu_dout[7:0] : pal_cpu_dout[15:8] };
 		video_cs_n:     cpu_din = video_din;
-		dipsw1_rd:      cpu_din = { 8'hff, dipsw[7:0] };
-		io1_rd:         cpu_din = { 8'hff, io_byte };
+		~dipsw1_rd:     cpu_din = { 8'hff, dipsw[7:0] };
+		~io1_rd:        cpu_din = { 8'hff, io_byte };
 		default:        cpu_din = 16'hffff;
 	endcase
 end
@@ -300,11 +314,22 @@ end
 // ---------------------------------------------------------------------------
 // dtack_n Generation
 //
-// Same flip-flop pattern as the Nemesis main: ROM waits for the SDRAM,
-// scroll/object RAM follow the 1H-timed path, video/char RAM the slower
-// path, everything else (work RAM, palette, latches, IO) the fast path --
-// mirroring the region split of Salamander_cpu's DTACK mux.
+// ROM waits for the SDRAM, scroll/object RAM follow the 1H-timed path,
+// video/char RAM the slower path. Everything else (work RAM, palette,
+// latches, IO) is zero-wait, combinational from the data strobes, as in
+// MiSTer Salamander_cpu (dtack = uds_n & lds_n for ROM/RAM/latches/IO)
+// and MAME (no wait states). This path previously used a clk6-clocked
+// flop copied from the Nemesis/GX400 schematic: DTACK then asserted
+// 0-8 master clocks after the strobes and roughly a third of RAM/IO
+// accesses took an extra wait state, stealing CPU time and making the
+// game's authentic marginal slowdown much worse on Pocket. BRAM read
+// data is registered with the address valid from S0, so it is ready
+// before the CPU samples it; IO/latch reads are combinational.
+// dtack_other_n also feeds the video/char flop below, matching MiSTer
+// dtack2_pre = dtack0.
 // ---------------------------------------------------------------------------
+
+assign dtack_other_n = lanes_idle;
 
 always @(*) begin
 	case( { rom_cs_n, vzcs_objram_n, vram_chara_n } )
@@ -346,18 +371,6 @@ jtsala_68k_addr_dec u_addr_dec(
 	.vramcs1        ( vramcs1        ),
 	.vramcs2        ( vramcs2        ),
 	.objram         ( objram         )
-);
-
-jtframe_ff u_17e_top(
-	.rst     ( rst        ),
-	.clk     ( clk        ),
-	.cen     ( 1'b1         ),
-	.sigedge ( clk6       ),
-	.set     ( lanes_idle        ),
-	.clr     ( 1'b0         ),
-	.din     ( lanes_idle        ),
-	.q       ( dtack_other_n ),
-	.qn      (              )
 );
 
 jtframe_ff u_17e_bottom(
