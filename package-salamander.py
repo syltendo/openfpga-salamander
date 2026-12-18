@@ -19,9 +19,9 @@ hardware 2026-12-17). "bitstream.rbf_r" is exactly 15.
 import hashlib, json, shutil, sys, zipfile
 from pathlib import Path
 
-VERSIONS = ["Salamander (version D)", "Salamander (version J)",
-            "Salamander (Tecfri license)", "Life Force (US)",
+VERSIONS = ["Salamander (version D)", "Life Force (US)",
             "Life Force (Japan)"]
+ALTERNATIVES = ["Salamander (version J)", "Salamander (Tecfri license)"]
 BITSTREAM = "bitstream.rbf_r"  # 15 chars: APF maximum, see docstring
 assert len(BITSTREAM) <= 15
 
@@ -75,8 +75,9 @@ def main(argv):
         "running on the original GX587 hardware. Two players at once.\n\n"
         "A new jtframe core based on the GX400-Friends team's work, built\n"
         "on Jotego's jtframe framework. Ported to the Pocket by syltendo.\n\n"
-        "* Five versions: Salamander (version D), Salamander (version J),\n"
-        "  Salamander (Tecfri license), Life Force (US), Life Force (Japan)\n"
+        "* Five versions: Salamander (version D), Life Force (US) and\n"
+        "  Life Force (Japan) in the main menu; Salamander (version J) and\n"
+        "  Salamander (Tecfri license) under Alternatives\n"
         "* Build the .rom files from your own MAME sets using the MRA files\n"
         "  in Assets/salamander/common, then place them in the same folder\n"
         "* Shot on B, Missile on A, Shot+Missile on X, Coin on Select,\n"
@@ -101,21 +102,27 @@ def main(argv):
     pia = stage / "Presets/syltendo.salamander/Interact/salamander/syltendo.salamander"
     pin.mkdir(parents=True)
     pia.mkdir(parents=True)
+    (inst / "_alternatives").mkdir()
+    (pin / "_alternatives").mkdir()
+    (pia / "_alternatives").mkdir()
     if with_roms:
         for p in (src / "Assets/salam3/common").iterdir():
             if p.suffix == ".rom":
                 shutil.copyfile(p, common / p.name)
-    for name in VERSIONS:
-        shutil.copyfile(src / f"Assets/salam3/syltendo.salam3/{name}.json",
-                        inst / f"{name}.json")
-        shutil.copyfile(src / f"Presets/syltendo.salam3/Input/salam3/syltendo.salam3/{name}.json",
-                        pin / f"{name}.json")
-        shutil.copyfile(src / f"Presets/syltendo.salam3/Interact/salam3/syltendo.salam3/{name}.json",
-                        pia / f"{name}.json")
-        mra = mra_dir / f"{name}.mra"
+    for name in VERSIONS + ALTERNATIVES:
+        sub = "_alternatives/" if name in ALTERNATIVES else ""
+        src_name = name.replace("Life Force", "Lifeforce")  # salam3 source names
+        shutil.copyfile(src / f"Assets/salam3/syltendo.salam3/{src_name}.json",
+                        inst / f"{sub}{name}.json")
+        shutil.copyfile(src / f"Presets/syltendo.salam3/Input/salam3/syltendo.salam3/{src_name}.json",
+                        pin / f"{sub}{name}.json")
+        shutil.copyfile(src / f"Presets/syltendo.salam3/Interact/salam3/syltendo.salam3/{src_name}.json",
+                        pia / f"{sub}{name}.json")
+        mra = mra_dir / f"{src_name}.mra"
         if not mra.exists():
-            mra = mra_dir / "_alternatives/_Salamander" / f"{name}.mra"
-        shutil.copyfile(mra, common / f"{name}.mra")
+            mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
+        (common / f"{name}.mra").write_text(
+            mra.read_text().replace("Lifeforce", "Life Force"))
 
     rbf = core / BITSTREAM
     print(f"bitstream {rbf.stat().st_size} B md5 {hashlib.md5(rbf.read_bytes()).hexdigest()}")
