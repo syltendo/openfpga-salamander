@@ -20,8 +20,8 @@ import hashlib, json, shutil, sys, zipfile
 from pathlib import Path
 
 VERSIONS = ["Salamander (version D)", "Salamander (version J)",
-            "Salamander (Tecfri license)", "Lifeforce (US)",
-            "Lifeforce (Japan)"]
+            "Salamander (Tecfri license)", "Life Force (US)",
+            "Life Force (Japan)"]
 BITSTREAM = "bitstream.rbf_r"  # 15 chars: APF maximum, see docstring
 assert len(BITSTREAM) <= 15
 
@@ -76,11 +76,11 @@ def main(argv):
         "A new jtframe core based on the GX400-Friends team's work, built\n"
         "on Jotego's jtframe framework. Ported to the Pocket by syltendo.\n\n"
         "* Five versions: Salamander (version D), Salamander (version J),\n"
-        "  Salamander (Tecfri license), Lifeforce (US), Lifeforce (Japan)\n"
+        "  Salamander (Tecfri license), Life Force (US), Life Force (Japan)\n"
         "* Build the .rom files from your own MAME sets using the MRA files\n"
         "  in Assets/salamander/common, then place them in the same folder\n"
         "* Shot on B, Missile on A, Shot+Missile on X, Coin on Select,\n"
-        "  Start on Start; Lifeforce (Japan) also has Power-up on Y\n"
+        "  Start on Start; Life Force (Japan) also has Power-up on Y\n"
         "* DIP switches in Core Settings (the game has no Free Play)\n\n"
         "Version 0.1.0 (beta)\n")
 
