@@ -63,8 +63,59 @@ assign preLVBL     = ~vblank;
 assign st_dout = status_data;
 `endif
 
-always @(posedge clk or posedge rst) begin
-	if( rst ) color_source_rgb <= 2'd0;
+// Effective DIP word. The program samples the DIPs exactly once, in
+// its boot init (jsr $978 reads DSW0/DSW1/IN0/IN1 and stores inverted
+// copies; service flag, flip flag, demo-sounds flag and coinage all
+// come from that single sample). On hardware every Core Settings DIP
+// appeared dead -- Service Mode, Flip Screen, Demo Sounds (attract
+// silent) and Free Play alike -- which is what a DIP word arriving
+// after that sample, or never arriving, produces. The shell DIP
+// register resets to all-ones and only changes when PocketOS writes
+// the interact MMR, so:
+//  - all-ones means PocketOS has not written yet: present the MAME
+//    defaults (DSW0=FF 1 coin/1 credit, DSW1=42 demo sounds on,
+//    SW3=17 flip off/service normal/upright/2-button) instead of a
+//    word that reads as demo off + 3-button layout;
+//  - any later change of the effective word pulses the warm-reset
+//    stretch below, so the program re-samples at init no matter when
+//    PocketOS writes. A write during reset needs no extra pulse: the
+//    sample happens after reset falls.
+// Diagnostic forcing removed 2026-12-17: the fault was downstream in
+// jtsala_main's cpu_din mux (active-high read strobes in a case(1'b0)
+// mux), not in the PocketOS DIP write path.
+wire [23:0] dipsw_eff = dipsw == 32'hffff_ffff ? 24'h1742ff : dipsw[23:0];
+reg  [23:0] dipsw_prev = 24'h1742ff;
+wire        dip_changed = dipsw_eff != dipsw_prev;
+
+always @(posedge clk) dipsw_prev <= dipsw_eff;
+
+// Warm-reset stretching, same lesson as the Gradius JP board: a DIP
+// change in Core Settings only pulses the shell reset briefly, and the
+// game samples the SW3 bits (flip screen, service mode) at boot. On
+// hardware, toggling Service Mode or Flip Screen appeared to do
+// nothing, i.e. the short pulse did not reliably reboot the boards
+// into the new DIP state. Stretch the internal reset to ~10 ms after
+// the shell reset falls so main, video colour path and sound all
+// restart together, as on a cold launch. clk is 49.152 MHz, so
+// 2^19 cycles is ~10.7 ms.
+reg [18:0] rst_stretch_cnt = 19'd0;
+reg        rst_stretch     = 1'b0;
+wire       rst_int         = rst | rst_stretch;
+
+always @(posedge clk) begin
+	if( rst || (dip_changed && !rst_int) ) begin
+		rst_stretch_cnt <= 19'h7ffff;
+		rst_stretch     <= 1'b1;
+	end else if( rst_stretch ) begin
+		if( rst_stretch_cnt == 19'd0 )
+			rst_stretch <= 1'b0;
+		else
+			rst_stretch_cnt <= rst_stretch_cnt - 19'd1;
+	end
+end
+
+always @(posedge clk or posedge rst_int) begin
+	if( rst_int ) color_source_rgb <= 2'd0;
 	else if( pxl_cen ) color_source_rgb <= color_source;
 end
 
@@ -89,31 +140,70 @@ jtsala_gx400_cen u_cen(
 
 // ---------------------------------------------------------------------------
 // Player/system inputs, assembled as active-high bytes in the MAME layout
-// (INPUT_PORTS(salamand) in doc/nemesis.cpp). jtframe joystick bits:
-// [0]=right, [1]=left, [2]=down, [3]=up, [4]=Shot, [5]=Missile,
-// [6]=Power-up. DIPSW3[4] (dipsw[20]) selects the button layout, as in the
-// MiSTer core: 1 = 2-button (Salamander: Shot, Missile), 0 = 3-button
-// (Life Force (Japan): Power-up, Shot, Missile). The bit defaults to 1,
-// so Salamander plays correctly out of the box.
-// IN0 bits 5-7 are the SW3 DIP switches (flip screen, unused, test),
-// parked at their inactive (high) defaults; IN1 bit 7 is the cabinet
-// DIP, parked low (upright).
+// (INPUT_PORTS(salamand) in doc/nemesis.cpp: every coin/start/service/
+// joystick/button bit is IP_ACTIVE_HIGH). jtframe cabinet and joystick
+// signals are active low (idle high), so each one is inverted here --
+// passing them raw reads as every input pressed at once, and the service
+// bit held high at idle boots straight into the IO TEST screen.
+// jtframe joystick bits: [0]=right, [1]=left, [2]=down, [3]=up,
+// [4]=Shot (Pocket B), [5]=Missile (Pocket A), [6]=Shot+Missile
+// (Pocket X, both buttons at once, as in the Gradius core),
+// [7]=Power-up (Pocket Y, Life Force (Japan) only). DIPSW3[4]
+// (dipsw[20]) selects the button layout: 1 = 2-button (Salamander:
+// Shot, Missile; Y unassigned), 0 = 3-button (Life Force (Japan):
+// Power-up on Y, Shot, Missile; X still fires both). The bit
+// defaults to 1, so Salamander plays correctly out of the box; the
+// Life Force (Japan) preset clears it. No Turbo option: the base
+// fire rate is already fast.
+// DIP word layout (byte per switch bank, as exposed in Core Settings):
+// dipsw[7:0]=DSW0 (SW1 coinage), dipsw[15:8]=DSW1 (SW2), dipsw[16]=flip
+// screen (IN0[5], 1=off), dipsw[17]=unused (IN0[6], 1), dipsw[18]=service
+// mode (IN0[7], 1=normal, 0=test), dipsw[19]=cabinet (IN1[7],
+// 0=upright), dipsw[20]=button layout above.
 // ---------------------------------------------------------------------------
 
 wire [7:0] in0, in1, in2;
-wire       coin1 = dipsw[10] ? ( coin[0] | coin[1] ) : coin[0]; // DIPSW2[2]: one coin slot
-wire       btn3  = ~dipsw[20]; // DIPSW3[4]: 0 = 3-button layout (Life Force JP)
+wire       btn3    = ~dipsw_eff[20]; // DIPSW3[4]: 0 = 3-button layout (Life Force JP)
 
-assign in0 = { 3'b111, cab_1p[1], cab_1p[0], service, coin[1], coin1 };
-assign in1 = { 1'b0, btn3 ? joystick1[5] : 1'b0, btn3 ? joystick1[4] : joystick1[5], btn3 ? joystick1[6] : joystick1[4], joystick1[2], joystick1[3], joystick1[0], joystick1[1] };
-assign in2 = { 1'b0, btn3 ? joystick2[5] : 1'b0, btn3 ? joystick2[4] : joystick2[5], btn3 ? joystick2[6] : joystick2[4], joystick2[2], joystick2[3], joystick2[0], joystick2[1] };
+// Coin/start exactly as the working Nemesis core wires them (active-low
+// shell lines inverted into the active-high IN0 byte): coin[0]/coin[1]
+// are Pocket Select on pads 1/2, cab_1p[0]/[1] are Pocket Start. Coin
+// lives on Select ONLY (Syl's choice, 2026-12-17): no face button
+// coins, X is Shot+Missile and Y is Power-up (Life Force JP) or
+// unassigned. Coin and Start are also named remappable commands in
+// input.json (Coin id 4 on pad_btn_select, Start id 5 on
+// pad_btn_start).
+// Program coin logic (disassembly $2F40/$317E, 2026-12-17): with the
+// Coin Slot(s) DIP set to 1 ($801E6=1) the left (blue) credit display
+// is hidden and coin slot 1 feeds the right (pink) counter -- that is
+// the game's own 1-slot behaviour, not a wiring swap. The MAME
+// default is 2 slots; keep settings there for separate P1/P2 credits.
+// Coinage "Disabled" (DSW0 low nibble 0) sets flag $80049, which makes
+// the coin routine return immediately, and the start routine ($2C58)
+// still requires credit > 0 with no free-play bypass: the game truly
+// offers no Free Play, so the option keeps its MAME name "Disabled".
+assign in0 = { dipsw_eff[18], dipsw_eff[17], dipsw_eff[16], ~cab_1p[1], ~cab_1p[0], ~service,
+               ~coin[1], ~coin[0] };
+// IN1/IN2 button bits: 2-button layout bit4=Shot, bit5=Missile;
+// 3-button (Life Force JP) bit4=Power-up, bit5=Shot, bit6=Missile.
+// Pocket X (joystick[6]) asserts Shot and Missile together in both.
+assign in1 = { dipsw_eff[19],
+               btn3 ? (~joystick1[5] | ~joystick1[6]) : 1'b0,
+               btn3 ? (~joystick1[4] | ~joystick1[6]) : (~joystick1[5] | ~joystick1[6]),
+               btn3 ? ~joystick1[7] : (~joystick1[4] | ~joystick1[6]),
+               ~joystick1[2], ~joystick1[3], ~joystick1[0], ~joystick1[1] };
+assign in2 = { 1'b0,
+               btn3 ? (~joystick2[5] | ~joystick2[6]) : 1'b0,
+               btn3 ? (~joystick2[4] | ~joystick2[6]) : (~joystick2[5] | ~joystick2[6]),
+               btn3 ? ~joystick2[7] : (~joystick2[4] | ~joystick2[6]),
+               ~joystick2[2], ~joystick2[3], ~joystick2[0], ~joystick2[1] };
 
 // ---------------------------------------------------------------------------
 // Main board
 // ---------------------------------------------------------------------------
 
 jtsala_main u_main(
-	.rst                 ( rst              ),
+	.rst                 ( rst_int          ),
 	.clk                 ( clk              ),
 	.pxl_cen             ( pxl_cen          ),
 	.cen_9               ( cen_9            ),
@@ -164,7 +254,7 @@ jtsala_main u_main(
 	.in0                 ( in0              ),
 	.in1                 ( in1              ),
 	.in2                 ( in2              ),
-	.dipsw               ( dipsw[23:0]      ),
+	.dipsw               ( dipsw_eff         ),
 	.dip_pause           ( dip_pause        ),
 	.debug_bus           ( debug_bus        ),
 	.st_dout             ( st_main          )
@@ -177,7 +267,7 @@ jtsala_main u_main(
 // Capture the source tag at the same pixel enable as main's palette RGB
 // register. Colmix delays it one master clock alongside the measured LUT.
 jtsala_colmix u_colmix(
-	.rst      ( rst              ),
+	.rst      ( rst_int          ),
 	.clk      ( clk              ),
 	.pxl_cen  ( pxl_cen          ),
 	.source   ( color_source_rgb ),
@@ -200,7 +290,7 @@ jtsala_colmix u_colmix(
 
 jtsala_gx400a_video u_video(
 	.clk                  ( clk                  ),
-	.rst                  ( rst                  ),
+	.rst                  ( rst_int              ),
 	.pxl_cen              ( pxl_cen              ),
 	.pxl_cenb             ( pxl_cenb             ),
 	.clk6                 ( clk6                 ),
@@ -278,7 +368,7 @@ jtsala_gx400a_video u_video(
 
 jtsala_sound u_sound(
 	.clk              ( clk               ),
-	.rst              ( rst               ),
+	.rst              ( rst_int           ),
 	.cen_3p5          ( cen_3p5           ),
 	.cen_1p7          ( cen_1p7           ),
 	.cpu_cen          ( sndcpu_cen        ),
