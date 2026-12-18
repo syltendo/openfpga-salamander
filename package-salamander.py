@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Build the Salamander Pocket release package (syltendo.salamander).
+
+Usage:
+    package-salamander.py <stage-dir> <platform-image.bin> <mra-dir> [out.zip]
+
+<stage-dir> holds a working salam3-identity package tree
+(Cores/syltendo.salam3, Assets/salam3, Presets/syltendo.salam3)
+with the five .rom files in Assets/salam3/common. The output zip
+is the same content under the salamander identity, without ROMs
+(release) unless --with-roms is passed.
+
+IMPORTANT: the bitstream is written as "bitstream.rbf_r".
+Analogue's APF documentation caps cores[].filename in core.json
+at 15 characters; "salamander.rbf_r" is 16 and PocketOS refuses
+to launch the core ("can't find bitstream", confirmed on
+hardware 2026-12-17). "bitstream.rbf_r" is exactly 15.
+"""
+import hashlib, json, shutil, sys, zipfile
+from pathlib import Path
+
+VERSIONS = ["Salamander (version D)", "Salamander (version J)",
+            "Salamander (Tecfri license)", "Lifeforce (US)",
+            "Lifeforce (Japan)"]
+BITSTREAM = "bitstream.rbf_r"  # 15 chars: APF maximum, see docstring
+assert len(BITSTREAM) <= 15
+
+def dump(o):
+    return json.dumps(o, indent="\t") + "\n"
+
+def main(argv):
+    with_roms = "--with-roms" in argv
+    args = [a for a in argv[1:] if not a.startswith("--")]
+    if len(args) < 3:
+        print(__doc__)
+        return 2
+    src, img, mra_dir = Path(args[0]), Path(args[1]), Path(args[2])
+    out = Path(args[3]) if len(args) > 3 else Path("salamander-pocket-v0.1.0-release.zip")
+    stage = out.parent / (out.stem + "-stage")
+    if stage.exists():
+        shutil.rmtree(stage)
+
+    # Core
+    core = stage / "Cores/syltendo.salamander"
+    core.mkdir(parents=True)
+    for p in (src / "Cores/syltendo.salam3").iterdir():
+        if p.suffix == ".rbf_r" or p.name.endswith(".rbf_r"):
+            shutil.copyfile(p, core / BITSTREAM)
+        elif p.name != "core.json":
+            shutil.copyfile(p, core / p.name)
+    core_json = {"core": {
+        "magic": "APF_VER_1",
+        "metadata": {
+            "platform_ids": ["salamander"],
+            "shortname": "salamander",
+            "description": "Salamander and Life Force for the Analogue Pocket — Konami GX587 arcade hardware (1986), a new jtframe core based on the GX400-Friends work. Beta.",
+            "author": "syltendo",
+            "url": "https://github.com/syltendo/openfpga-salamander",
+            "version": "0.1.0",
+            "date_release": "2026-12-17",
+        },
+        "framework": {
+            "target_product": "Analogue Pocket",
+            "version_required": "1.1",
+            "sleep_supported": False,
+            "dock": {"supported": True, "analog_output": False},
+            "hardware": {"link_port": False, "cartridge_adapter": 0},
+        },
+        "cores": [{"name": "salamander", "id": 0, "filename": BITSTREAM}],
+    }}
+    (core / "core.json").write_text(dump(core_json))
+    (core / "info.txt").write_text(
+        "Salamander for Analogue Pocket\n\n"
+        "Konami's Salamander (1986), known as Life Force in some regions,\n"
+        "running on the original GX587 hardware. Two players at once.\n\n"
+        "A new jtframe core based on the GX400-Friends team's work, built\n"
+        "on Jotego's jtframe framework. Ported to the Pocket by syltendo.\n\n"
+        "* Five versions: Salamander (version D), Salamander (version J),\n"
+        "  Salamander (Tecfri license), Lifeforce (US), Lifeforce (Japan)\n"
+        "* Build the .rom files from your own MAME sets using the MRA files\n"
+        "  in Assets/salamander/common, then place them in the same folder\n"
+        "* Shot on B, Missile on A, Shot+Missile on X, Coin on Select,\n"
+        "  Start on Start; Lifeforce (Japan) also has Power-up on Y\n"
+        "* DIP switches in Core Settings (the game has no Free Play)\n\n"
+        "Version 0.1.0 (beta)\n")
+
+    # Platform
+    plat = stage / "Platforms"
+    (plat / "_images").mkdir(parents=True)
+    (plat / "salamander.json").write_text(dump({"platform": {
+        "category": "Arcade", "name": "Salamander", "year": 1986,
+        "manufacturer": "Konami"}}))
+    shutil.copyfile(img, plat / "_images/salamander.bin")
+
+    # Assets + presets
+    common = stage / "Assets/salamander/common"
+    common.mkdir(parents=True)
+    inst = stage / "Assets/salamander/syltendo.salamander"
+    inst.mkdir(parents=True)
+    pin = stage / "Presets/syltendo.salamander/Input/salamander/syltendo.salamander"
+    pia = stage / "Presets/syltendo.salamander/Interact/salamander/syltendo.salamander"
+    pin.mkdir(parents=True)
+    pia.mkdir(parents=True)
+    if with_roms:
+        for p in (src / "Assets/salam3/common").iterdir():
+            if p.suffix == ".rom":
+                shutil.copyfile(p, common / p.name)
+    for name in VERSIONS:
+        shutil.copyfile(src / f"Assets/salam3/syltendo.salam3/{name}.json",
+                        inst / f"{name}.json")
+        shutil.copyfile(src / f"Presets/syltendo.salam3/Input/salam3/syltendo.salam3/{name}.json",
+                        pin / f"{name}.json")
+        shutil.copyfile(src / f"Presets/syltendo.salam3/Interact/salam3/syltendo.salam3/{name}.json",
+                        pia / f"{name}.json")
+        mra = mra_dir / f"{name}.mra"
+        if not mra.exists():
+            mra = mra_dir / "_alternatives/_Salamander" / f"{name}.mra"
+        shutil.copyfile(mra, common / f"{name}.mra")
+
+    rbf = core / BITSTREAM
+    print(f"bitstream {rbf.stat().st_size} B md5 {hashlib.md5(rbf.read_bytes()).hexdigest()}")
+    if out.exists():
+        out.unlink()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in sorted(stage.rglob("*")):
+            if p.is_file():
+                z.write(p, p.relative_to(stage))
+    print(f"zip {out} {out.stat().st_size} B")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -21,6 +21,14 @@ and 2-player simultaneous play.
   DIP switches are in Core Settings; the game has no Free Play.
 - First release v0.1.0 (beta) prepared; not yet published.
 - No beta lock: this core never requires a `beta.bin`.
+- Packaging: the bitstream file must be named `bitstream.rbf_r`.
+  Analogue's APF documentation caps `cores[].filename` in
+  `core.json` at 15 characters; `salamander.rbf_r` is 16, and
+  PocketOS then fails to launch the core with "can't find
+  bitstream" (confirmed on hardware 2026-12-17 — the same
+  bitstream launches fine as `bitstream.rbf_r`, exactly 15).
+  `package-salamander.py` at the repository root builds the
+  release package with the correct name.
 
 ## Disclosure — built with an AI assistant
 
