@@ -1,6 +1,8 @@
 # Salamander Pocket
 
-Konami's Salamander (GX587, 1986) — known as Life Force in some regions — for the Analogue Pocket. Two players at once, like the original board.
+Konami's Salamander (GX587, 1986) for the Analogue Pocket. Two players at once, like the original board.
+
+A quick word on the names, because it's confusing: Salamander was exported and reworked for the West under the title Life Force. Konami then developed its own Japanese Life Force, reworking the levels and bringing in the Gradius power-up system. That's why you'll find both Life Force versions here, and why the Japanese one plays like a distinct game.
 
 This is a new jtframe core based on the GX400-Friends team's work, built on Jotego's jtframe framework, with Andrea Bogazzi's Nemesis core as the starting plumbing.
 
