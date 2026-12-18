@@ -31,10 +31,9 @@ and 2-player simultaneous play.
   `package-salamander.py` at the repository root builds the
   release package with the correct name.
 
-## Disclosure — built with an AI assistant
+## Disclosure — built with AI tools
 
-This project was carried out with an **AI assistant (an LLM: Muse, by Meta)**
-doing the technical work.
+This project was carried out with AI doing the technical work.
 
 The owner of this repository, Syl, is **not a developer**. He does not know
 jtframe and did not write or modify any core code. He simply wanted to be
