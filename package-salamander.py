@@ -195,6 +195,13 @@ def main(argv):
     # The salam3 stage tree carries the inherited Jotego icon --
     # never ship that one.
     shutil.copyfile(Path(__file__).parent / "icon.bin", core / "icon.bin")
+    # PocketOS menu reads "Load <slot name>": Game, not Arcade Game
+    _dj = core / "data.json"
+    _d = json.loads(_dj.read_text())
+    for _slot in _d["data"]["data_slots"]:
+        if _slot["name"] == "Arcade Game":
+            _slot["name"] = "Game"
+    _dj.write_text(dump(_d))
     # Core Settings: Controls (id 20), Fast (id 21), Start Stage
     # (id 22), Start Loop (id 23). The stage tree's core
     # interact.json already carries Controls; add it only if
