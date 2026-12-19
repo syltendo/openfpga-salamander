@@ -97,7 +97,7 @@ def _add_list_var(path, var_id, name, mask, options, after_id, defaultval=0):
 
 def add_fast(path, japan=False):
     """Fast Mode variable (id 21) drives dipsw[21], ACTIVE-HIGH:
-    1 = On (main CPU at 2x, 18.432 MHz -- see jtsala_gx400_cen),
+    1 = On (main CPU at 1.5x, 13.824 MHz -- see jtsala_gx400_cen),
     0 = Off (stock 9.216 MHz). Active-high so every existing
     default word (0x1742ff etc.) already means Off. Persistent,
     default Off. It must be a real persisted variable, not just
@@ -272,7 +272,7 @@ def main(argv):
         "  Start on Start; Life Force (Japan) also has Power-up on Y\n"
         "* DIP switches in Core Settings (the game has no Free Play)\n"
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
-        "  at 2x to reduce slowdown; game speed and music stay stock\n"
+        "  at 1.5x to reduce slowdown; game speed and music stay stock\n"
         "* Start Stage (1-6) and Start Loop (1-4) in Core Settings:\n"
         "  a new game starts at the selected stage and loop\n"
         "* Salamander Sound Test entry (Life Force (Japan) Sound Test\n"
