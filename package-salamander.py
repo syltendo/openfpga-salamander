@@ -26,7 +26,8 @@ ALTERNATIVES = ["Salamander (version J)", "Salamander (Tecfri license)"]
 # instance/presets/MRA they mirror, in _alternatives/). The Salamander
 # entry sits in the main menu; Life Force (Japan) has its own stage
 # themes, so it gets an entry under Alternatives. Their presets set
-# dipsw[31] (Sound Test Mode, id 25) and default the Sound Test track
+# dipsw[31] (Sound Test mode, via the Sound Test mask)
+# and default the Sound Test track
 # to Power of Anger: D-pad changes track instantly, B plays/stops.
 SOUND_TEST_ENTRIES = [("Salamander Sound Test", "Salamander (version D)", False),
                       ("Life Force (Japan) Sound Test", "Life Force (Japan)", True)]
@@ -51,7 +52,7 @@ def strip_button_layout(path):
       mask also covers bit 20 and both its option values
       leave it 0 (see add_fast), so the bit is driven low
       by a real persisted variable -- the same mechanism
-      that drives Sound Test Mode bit 31 low in the
+      that drives the Sound Test mode bit 31 low in the
       dedicated entries. No other variable's options set
       bit 20, so nothing can raise it back.
     This frees one Core Settings slot in every entry."""
@@ -158,33 +159,21 @@ def add_sound_test(path, japan=False, default=0):
     else:
         options = [(name, i << 27)
                    for i, name in enumerate(SOUND_TEST_SALAMANDER)]
-    _add_list_var(path, 24, "Sound Test", "0x87FFFFFF",
+    # Mask also covers dipsw[31], the active-low Sound Test
+    # mode bit: every option value leaves it 0, so a dedicated
+    # entry always runs in Sound Test mode with no separate
+    # Sound Test Mode menu entry (Syl, 2026-12-20). Normal
+    # entries carry no id 24, so bit 31 stays 1 = normal play.
+    _add_list_var(path, 24, "Sound Test", "0x07FFFFFF",
                   options, after_id=23, defaultval=default)
 
-
-def add_sound_test_mode(path):
-    """Sound Test Mode variable (id 25) drives dipsw[31],
-    ACTIVE-LOW: 0 = dedicated Sound Test entry (black track
-    list, D-pad select, B play/stop, coin/start blocked --
-    see jtsala_soundtest), 1 = normal play. Only the two
-    Sound Test entry presets carry it, default On. The
-    polarity is load-bearing: PocketOS composes the DIP word
-    from the interact variables starting from all-ones, so a
-    bit no variable covers stays 1. Normal entries carry no
-    id 25, so bit 31 stays 1 there = normal play. With
-    active-high polarity the uncovered bit read as Sound
-    Test mode in every entry and coin/start were blocked in
-    normal play (hardware 2026-12-19)."""
-    _add_list_var(path, 25, "Sound Test Mode", "0x7FFFFFFF",
-                  [("Off", 0x80000000), ("On", 0)], after_id=24,
-                  defaultval=1)
 
 
 MENU_ORDER = ["Fast Mode", "Coinage", "Coin A", "Coin B",
               "Coin Slot(s)", "Difficulty", "Start Stage", "Start Loop",
               "Lives", "Max Credit(s)", "Bonus Life", "Demo Sounds",
               "Cabinet", "Flip Screen", "Sound Test",
-              "Sound Test Mode", "Service Mode"]
+              "Service Mode"]
 
 def order_menu(path):
     """Syl's Core Settings order (2026-12-20), after the system
@@ -360,7 +349,6 @@ def main(argv):
         add_loop(pia / f"{sub}{name}.json")
         add_sound_test(pia / f"{sub}{name}.json",
                        japan="Japan" in name, default=1)
-        add_sound_test_mode(pia / f"{sub}{name}.json")
         mra = mra_dir / f"{src_name}.mra"
         if not mra.exists():
             mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
@@ -431,21 +419,17 @@ def main(argv):
             assert [o["name"] for o in var["options"]] == opt_names
             assert [int(o["value"], 16) for o in var["options"]] == opt_values
         if pia_path in st_preset_paths:
-            # Dedicated entries: starting track + active-low mode On.
+            # Dedicated entries: starting track, mode bit 31
+            # forced low by the Sound Test mask, no mode entry.
             st = next(v for v in vs if v.get("id") == 24)
             assert st["name"] == "Sound Test" and st["persist"] is True
-            assert st["mask"] == "0x87FFFFFF" and st["defaultval"] == 1
-            mode = next(v for v in vs if v.get("id") == 25)
-            assert mode["name"] == "Sound Test Mode"
-            assert mode["persist"] is True and mode["defaultval"] == 1
-            assert mode["mask"] == "0x7FFFFFFF"
-            assert [o["name"] for o in mode["options"]] == ["Off", "On"]
-            # Active-low: On drives bit 31 to 0, Off leaves it 1.
-            assert int(mode["options"][0]["value"], 16) == 0x80000000
-            assert int(mode["options"][1]["value"], 16) == 0
+            assert st["mask"] == "0x07FFFFFF" and st["defaultval"] == 1
+            assert 25 not in ids, pia_path  # no Sound Test Mode entry
+            for o in st["options"]:
+                assert not int(o["value"], 16) & 0x80000000
         else:
-            # Normal entries + core: no Sound Test setting at all,
-            # and no mode variable (bit 31 stays 1 = normal play).
+            # Normal entries + core: no Sound Test setting at all
+            # (bit 31 uncovered, stays 1 = normal play).
             assert 24 not in ids and 25 not in ids, pia_path
 
     rbf = core / BITSTREAM
