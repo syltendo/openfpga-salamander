@@ -51,9 +51,8 @@ Under Alternatives:
 - **Fast** — Off by default. On runs the main CPU at 1.5x to reduce slowdown; game speed and music stay stock.
 - **Start Stage** — 1 to 6 (default 1). A new game starts at the selected stage.
 - **Start Loop** — 1 to 4 (default 1). A new game starts on the selected loop, with its higher difficulty.
-- **Sound Test** — Off by default. Pick a track (Power of Anger, Fly High, Planet Ratis, Starfield, Burn the Wind, Destroy Them All, Poison of Snake, Peace Again, Crystal Forever; Life Force Japan swaps in Thunderbolt, Slash Fighter and Combat) and it plays in attract mode. Starting a game takes the music back.
 
-There are also dedicated **Salamander Sound Test** and **Life Force (Japan) Sound Test** entries in the menu (the second one under Alternatives). They boot straight into a listening screen: Left/Right changes track instantly, B plays/stops, and the track title is shown at the bottom. No waiting through the attract mode, and no coins needed.
+There are also dedicated **Salamander Sound Test** and **Life Force (Japan) Sound Test** entries in the menu (the second one under Alternatives). They boot straight into a black music-selection screen: the track list with the current track highlighted, D-pad to choose, B to play/stop. No attract mode, and no coins needed.
 
 One thing to know: the original game has no Free Play setting, so coins it is. Changing a setting restarts the game, like flipping a DIP switch on the real board — Start Stage and Start Loop then apply at the next coin/start.
 

@@ -130,13 +130,15 @@ SOUND_TEST_LFJ = ["Off", "Power of Anger", "Thunderbolt",
     "Poison of Snake", "Crystal Forever"]  # values 0-7 then 9
 
 def add_sound_test(path, japan=False, default=0):
-    """Sound Test variable (id 24) drives dipsw[30:27],
-    ACTIVE-HIGH: 0 = Off (stock attract), 1-9 = track select
-    (see the injection in jtsalamand_game; codes mapped in
-    simulation). Persistent, default Off, placed right after
-    Start Loop (id 23). Life Force (Japan) has its own stage
-    2/4/5 themes and no mapped Peace Again, so its preset lists
-    Thunderbolt / Slash Fighter / Combat and skips value 8."""
+    """Sound Test starting-track variable (id 24) drives
+    dipsw[30:27]: 1-9 = first track of a dedicated Sound Test
+    entry (codes mapped in simulation). ONLY the two Sound
+    Test entry presets carry it -- normal entries and the core
+    interact.json must not, so there is no Sound Test setting
+    in normal play (Syl, 2026-12-19). Life Force (Japan) has
+    its own stage 2/4/5 themes and no mapped Peace Again, so
+    its preset lists Thunderbolt / Slash Fighter / Combat and
+    skips value 8."""
     if japan:
         options = [(name, (i if i < 8 else 9) << 27)
                    for i, name in enumerate(SOUND_TEST_LFJ)]
@@ -149,15 +151,19 @@ def add_sound_test(path, japan=False, default=0):
 
 def add_sound_test_mode(path):
     """Sound Test Mode variable (id 25) drives dipsw[31],
-    ACTIVE-HIGH: 1 = dedicated Sound Test entry (D-pad track
-    change, B play/stop, coin/start blocked, attract SFX gated,
-    title overlay -- see jtsala_soundtest). Only the two Sound
-    Test entry presets carry it, default On; normal entries and
-    the core interact.json do not, so bit 31 stays 0 there.
-    Like Controls it must be a real persisted variable, not
-    just a preset Default word bit."""
+    ACTIVE-LOW: 0 = dedicated Sound Test entry (black track
+    list, D-pad select, B play/stop, coin/start blocked --
+    see jtsala_soundtest), 1 = normal play. Only the two
+    Sound Test entry presets carry it, default On. The
+    polarity is load-bearing: PocketOS composes the DIP word
+    from the interact variables starting from all-ones, so a
+    bit no variable covers stays 1. Normal entries carry no
+    id 25, so bit 31 stays 1 there = normal play. With
+    active-high polarity the uncovered bit read as Sound
+    Test mode in every entry and coin/start were blocked in
+    normal play (hardware 2026-12-19)."""
     _add_list_var(path, 25, "Sound Test Mode", "0x7FFFFFFF",
-                  [("Off", 0), ("On", 0x80000000)], after_id=24,
+                  [("Off", 0x80000000), ("On", 0)], after_id=24,
                   defaultval=1)
 
 
@@ -201,7 +207,6 @@ def main(argv):
     add_fast(core_interact)
     add_start_stage(core_interact)
     add_loop(core_interact)
-    add_sound_test(core_interact)
     core_json = {"core": {
         "magic": "APF_VER_1",
         "metadata": {
@@ -241,11 +246,9 @@ def main(argv):
         "  at 1.5x to reduce slowdown; game speed and music stay stock\n"
         "* Start Stage (1-6) and Start Loop (1-4) in Core Settings:\n"
         "  a new game starts at the selected stage and loop\n"
-        "* Sound Test in Core Settings: pick a track and it plays in\n"
-        "  attract mode; starting a game takes the music back\n"
         "* Salamander Sound Test entry (Life Force (Japan) Sound Test\n"
-        "  under Alternatives): Left/Right changes track instantly,\n"
-        "  B plays/stops\n\n"
+        "  under Alternatives): black music-selection screen,\n"
+        "  D-pad chooses a track, B plays/stops\n\n"
         "Version 0.1.1 (beta)\n")
 
     # Platform
@@ -285,7 +288,6 @@ def main(argv):
         add_fast(pia / f"{sub}{name}.json")
         add_start_stage(pia / f"{sub}{name}.json")
         add_loop(pia / f"{sub}{name}.json")
-        add_sound_test(pia / f"{sub}{name}.json", japan="Japan" in name)
         mra = mra_dir / f"{src_name}.mra"
         if not mra.exists():
             mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
@@ -331,7 +333,7 @@ def main(argv):
     # Package assertions (release rules, Syl 2026-12-18): five MRAs
     # beside their instance JSONs, none in common/, zero .rom in a
     # release zip, syltendo signature icon, Controls/Fast/Start
-    # Stage/Start Loop/Sound Test (ids 20-24, in order, before Default 1015)
+    # Stage/Start Loop (ids 20-23, in order, before Default 1015)
     # in core + all five presets, with stock defaults (Fast Off,
     # stage 1, loop 1) and preset Default words keeping bits
     # 22-26 clear so they still mean stage 1 / loop 1.
@@ -360,11 +362,10 @@ def main(argv):
         assert ids.index(21) == ids.index(20) + 1, pia_path
         assert ids.index(22) == ids.index(21) + 1, pia_path
         assert ids.index(23) == ids.index(22) + 1, pia_path
-        assert ids.index(24) == ids.index(23) + 1, pia_path
         if 1015 in ids:
-            assert ids.index(24) < ids.index(1015), pia_path
+            assert ids.index(23) < ids.index(1015), pia_path
             default = next(v for v in vs if v.get("id") == 1015)
-            assert default["defaultval"] & 0xFFC00000 == 0, pia_path
+            assert default["defaultval"] & 0x07C00000 == 0, pia_path
         for var_id, var_name, mask, opt_names, opt_values in [
                 (21, "Fast", "0xFFDFFFFF", ["Off", "On"], [0, 0x200000]),
                 (22, "Start Stage", "0xFE3FFFFF",
@@ -380,26 +381,27 @@ def main(argv):
             assert int(var["address"], 16) == 0xFA000000
             assert [o["name"] for o in var["options"]] == opt_names
             assert [int(o["value"], 16) for o in var["options"]] == opt_values
-        st = next(v for v in vs if v.get("id") == 24)
-        assert st["name"] == "Sound Test" and st["persist"] is True
-        assert st["mask"] == "0x87FFFFFF"
-        assert st["options"][0]["name"] == "Off"
-        assert int(st["options"][0]["value"], 16) == 0
         if pia_path in st_preset_paths:
-            # Dedicated entries: auto-play Power of Anger, mode On.
-            assert st["defaultval"] == 1, pia_path
+            # Dedicated entries: starting track + active-low mode On.
+            assert ids.index(24) == ids.index(23) + 1, pia_path
+            st = next(v for v in vs if v.get("id") == 24)
+            assert st["name"] == "Sound Test" and st["persist"] is True
+            assert st["mask"] == "0x87FFFFFF" and st["defaultval"] == 1
             mode = next(v for v in vs if v.get("id") == 25)
             assert mode["name"] == "Sound Test Mode"
             assert mode["persist"] is True and mode["defaultval"] == 1
             assert mode["mask"] == "0x7FFFFFFF"
             assert [o["name"] for o in mode["options"]] == ["Off", "On"]
-            assert int(mode["options"][1]["value"], 16) == 0x80000000
+            # Active-low: On drives bit 31 to 0, Off leaves it 1.
+            assert int(mode["options"][0]["value"], 16) == 0x80000000
+            assert int(mode["options"][1]["value"], 16) == 0
             assert ids.index(25) == ids.index(24) + 1, pia_path
             if 1015 in ids:
                 assert ids.index(25) < ids.index(1015), pia_path
         else:
-            assert st["defaultval"] == 0, pia_path
-            assert 25 not in ids, pia_path
+            # Normal entries + core: no Sound Test setting at all,
+            # and no mode variable (bit 31 stays 1 = normal play).
+            assert 24 not in ids and 25 not in ids, pia_path
 
     rbf = core / BITSTREAM
     print(f"bitstream {rbf.stat().st_size} B md5 {hashlib.md5(rbf.read_bytes()).hexdigest()}")
