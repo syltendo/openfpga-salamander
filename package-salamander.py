@@ -46,6 +46,42 @@ def add_controls(path, default):
     d["interact"]["variables"] = vs
     path.write_text(json.dumps(d, indent="\t") + "\n")
 
+
+def add_fast(path):
+    """Fast variable (id 21) drives dipsw[21], ACTIVE-HIGH:
+    1 = On (main CPU at 1.5x, 13.824 MHz -- see jtsala_gx400_cen),
+    0 = Off (stock 9.216 MHz). Active-high so every existing
+    default word (0x1742ff etc.) already means Off. Persistent,
+    default Off, placed right after Controls (id 20) in the core
+    interact.json and every preset. Like Controls it must be a
+    real persisted variable, not just a preset Default word bit.
+    Formatting mirrors the Controls variable already in the file
+    (core interact.json pads hex values and has no "value" field;
+    presets use short hex and carry "value": 0)."""
+    d = json.loads(path.read_text())
+    vs = [v for v in d["interact"]["variables"] if v.get("id") != 21]
+    ctl = next((v for v in vs if v.get("id") == 20), None)
+    padded = bool(ctl and len(ctl["options"][0]["value"]) > 8)
+    var = {"name": "Fast", "id": 21, "type": "list", "enabled": True,
+           "persist": True,
+           "address": ctl["address"] if ctl else "0xFA000000",
+           "defaultval": 0, "mask": "0xFFDFFFFF",
+           "options": [{"name": "Off",
+                        "value": "0x00000000" if padded else "0x0"},
+                       {"name": "On",
+                        "value": "0x00200000" if padded else "0x200000"}]}
+    if ctl is None or "value" in ctl:
+        var["value"] = 0
+    if ctl is not None:
+        idx = vs.index(ctl) + 1
+    else:
+        idx = next((i for i, v in enumerate(vs) if v.get("id") == 1015),
+                   len(vs))
+    vs.insert(idx, var)
+    d["interact"]["variables"] = vs
+    path.write_text(json.dumps(d, indent="\t") + "\n")
+
+
 def dump(o):
     return json.dumps(o, indent="\t") + "\n"
 
@@ -56,7 +92,7 @@ def main(argv):
         print(__doc__)
         return 2
     src, img, mra_dir = Path(args[0]), Path(args[1]), Path(args[2])
-    out = Path(args[3]) if len(args) > 3 else Path("salamander-pocket-v0.1.0-release.zip")
+    out = Path(args[3]) if len(args) > 3 else Path("salamander-pocket-v0.1.1-release.zip")
     stage = out.parent / (out.stem + "-stage")
     if stage.exists():
         shutil.rmtree(stage)
@@ -74,6 +110,15 @@ def main(argv):
     # The salam3 stage tree carries the inherited Jotego icon --
     # never ship that one.
     shutil.copyfile(Path(__file__).parent / "icon.bin", core / "icon.bin")
+    # Core Settings: Controls (id 20) then Fast (id 21). The stage
+    # tree's core interact.json already carries Controls; add it
+    # only if missing, then always (re)add Fast after it.
+    core_interact = core / "interact.json"
+    _ids = [v.get("id") for v in
+            json.loads(core_interact.read_text())["interact"]["variables"]]
+    if 20 not in _ids:
+        add_controls(core_interact, 0)
+    add_fast(core_interact)
     core_json = {"core": {
         "magic": "APF_VER_1",
         "metadata": {
@@ -82,8 +127,8 @@ def main(argv):
             "description": "Salamander and Life Force for the Analogue Pocket — Konami GX587 arcade hardware (1986), a new jtframe core based on the GX400-Friends work. Beta.",
             "author": "syltendo",
             "url": "https://github.com/syltendo/openfpga-salamander",
-            "version": "0.1.0",
-            "date_release": "2026-12-17",
+            "version": "0.1.1",
+            "date_release": "2026-12-19",
         },
         "framework": {
             "target_product": "Analogue Pocket",
@@ -105,11 +150,13 @@ def main(argv):
         "  Life Force (Japan) in the main menu; Salamander (version J) and\n"
         "  Salamander (Tecfri license) under Alternatives\n"
         "* Build the .rom files from your own MAME sets using the MRA files\n"
-        "  in Assets/salamander/common, then place them in the same folder\n"
+        "  in Assets/salamander/syltendo.salamander, then place the .rom files in Assets/salamander/common\n"
         "* Shot on B, Missile on A, Shot+Missile on X, Coin on Select,\n"
         "  Start on Start; Life Force (Japan) also has Power-up on Y\n"
-        "* DIP switches in Core Settings (the game has no Free Play)\n\n"
-        "Version 0.1.0 (beta)\n")
+        "* DIP switches in Core Settings (the game has no Free Play)\n"
+        "* Fast in Core Settings (Off by default): On runs the main CPU\n"
+        "  at 1.5x to reduce slowdown; game speed and music stay stock\n\n"
+        "Version 0.1.1 (beta)\n")
 
     # Platform
     plat = stage / "Platforms"
@@ -145,11 +192,45 @@ def main(argv):
         shutil.copyfile(src / f"Presets/syltendo.salam3/Interact/salam3/syltendo.salam3/{src_name}.json",
                         pia / f"{sub}{name}.json")
         add_controls(pia / f"{sub}{name}.json", 1 if "Japan" in name else 0)
+        add_fast(pia / f"{sub}{name}.json")
         mra = mra_dir / f"{src_name}.mra"
         if not mra.exists():
             mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
-        (common / f"{name}.mra").write_text(
+        # MRAs go beside the instance JSONs (mirroring
+        # _alternatives/), NEVER in Assets/salamander/common --
+        # updaters use common/ for auto ROM building, and the
+        # assembled .rom files belong there instead. Release zips
+        # ship no ROMs (Syl's ruling; MRAs suffice).
+        (inst / f"{sub}{name}.mra").write_text(
             mra.read_text().replace("Lifeforce", "Life Force"))
+
+    # Package assertions (release rules, Syl 2026-12-18): five MRAs
+    # beside their instance JSONs, none in common/, zero .rom in a
+    # release zip, syltendo signature icon, Fast (id 21, default
+    # Off) after Controls in core + all five presets.
+    for name in VERSIONS + ALTERNATIVES:
+        sub = "_alternatives/" if name in ALTERNATIVES else ""
+        assert (inst / f"{sub}{name}.mra").exists(), f"MRA missing: {name}"
+        assert (inst / f"{sub}{name}.json").exists(), f"instance missing: {name}"
+        assert not (common / f"{name}.mra").exists(), f"MRA in common: {name}"
+    if not with_roms:
+        roms = [p for p in stage.rglob("*.rom")]
+        assert not roms, f"release zip must ship no ROMs: {roms}"
+    icon_md5 = hashlib.md5((core / "icon.bin").read_bytes()).hexdigest()
+    assert icon_md5 == "eefa2ff7b4da47e7f94daf68db2f2d26", icon_md5
+    for pia_path in [core_interact] + [
+            pia / f"{'_alternatives/' if n in ALTERNATIVES else ''}{n}.json"
+            for n in VERSIONS + ALTERNATIVES]:
+        vs = json.loads(pia_path.read_text())["interact"]["variables"]
+        ids = [v.get("id") for v in vs]
+        fast = next(v for v in vs if v.get("id") == 21)
+        assert ids.index(21) == ids.index(20) + 1, pia_path
+        assert fast["name"] == "Fast" and fast["persist"] is True
+        assert fast["defaultval"] == 0  # Off
+        assert fast["mask"] == "0xFFDFFFFF"
+        assert int(fast["address"], 16) == 0xFA000000
+        assert [o["name"] for o in fast["options"]] == ["Off", "On"]
+        assert [int(o["value"], 16) for o in fast["options"]] == [0, 0x200000]
 
     rbf = core / BITSTREAM
     print(f"bitstream {rbf.stat().st_size} B md5 {hashlib.md5(rbf.read_bytes()).hexdigest()}")
