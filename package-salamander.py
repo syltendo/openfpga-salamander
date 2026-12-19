@@ -114,6 +114,31 @@ def add_loop(path):
                   after_id=22)
 
 
+SOUND_TEST_SALAMANDER = ["Off", "Power of Anger", "Fly High",
+    "Planet Ratis", "Starfield", "Burn the Wind", "Destroy Them All",
+    "Poison of Snake", "Peace Again", "Crystal Forever"]
+SOUND_TEST_LFJ = ["Off", "Power of Anger", "Thunderbolt",
+    "Planet Ratis", "Slash Fighter", "Combat", "Destroy Them All",
+    "Poison of Snake", "Crystal Forever"]  # values 0-7 then 9
+
+def add_sound_test(path, japan=False):
+    """Sound Test variable (id 24) drives dipsw[30:27],
+    ACTIVE-HIGH: 0 = Off (stock attract), 1-9 = track select
+    (see the injection in jtsalamand_game; codes mapped in
+    simulation). Persistent, default Off, placed right after
+    Start Loop (id 23). Life Force (Japan) has its own stage
+    2/4/5 themes and no mapped Peace Again, so its preset lists
+    Thunderbolt / Slash Fighter / Combat and skips value 8."""
+    if japan:
+        options = [(name, (i if i < 8 else 9) << 27)
+                   for i, name in enumerate(SOUND_TEST_LFJ)]
+    else:
+        options = [(name, i << 27)
+                   for i, name in enumerate(SOUND_TEST_SALAMANDER)]
+    _add_list_var(path, 24, "Sound Test", "0x87FFFFFF",
+                  options, after_id=23)
+
+
 def dump(o):
     return json.dumps(o, indent="\t") + "\n"
 
@@ -154,6 +179,7 @@ def main(argv):
     add_fast(core_interact)
     add_start_stage(core_interact)
     add_loop(core_interact)
+    add_sound_test(core_interact)
     core_json = {"core": {
         "magic": "APF_VER_1",
         "metadata": {
@@ -192,7 +218,9 @@ def main(argv):
         "* Fast in Core Settings (Off by default): On runs the main CPU\n"
         "  at 1.5x to reduce slowdown; game speed and music stay stock\n"
         "* Start Stage (1-6) and Start Loop (1-4) in Core Settings:\n"
-        "  a new game starts at the selected stage and loop\n\n"
+        "  a new game starts at the selected stage and loop\n"
+        "* Sound Test in Core Settings: pick a track and it plays in\n"
+        "  attract mode; starting a game takes the music back\n\n"
         "Version 0.1.1 (beta)\n")
 
     # Platform
@@ -232,6 +260,7 @@ def main(argv):
         add_fast(pia / f"{sub}{name}.json")
         add_start_stage(pia / f"{sub}{name}.json")
         add_loop(pia / f"{sub}{name}.json")
+        add_sound_test(pia / f"{sub}{name}.json", japan="Japan" in name)
         mra = mra_dir / f"{src_name}.mra"
         if not mra.exists():
             mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
@@ -246,7 +275,7 @@ def main(argv):
     # Package assertions (release rules, Syl 2026-12-18): five MRAs
     # beside their instance JSONs, none in common/, zero .rom in a
     # release zip, syltendo signature icon, Controls/Fast/Start
-    # Stage/Start Loop (ids 20-23, in order, before Default 1015)
+    # Stage/Start Loop/Sound Test (ids 20-24, in order, before Default 1015)
     # in core + all five presets, with stock defaults (Fast Off,
     # stage 1, loop 1) and preset Default words keeping bits
     # 22-26 clear so they still mean stage 1 / loop 1.
@@ -268,10 +297,11 @@ def main(argv):
         assert ids.index(21) == ids.index(20) + 1, pia_path
         assert ids.index(22) == ids.index(21) + 1, pia_path
         assert ids.index(23) == ids.index(22) + 1, pia_path
+        assert ids.index(24) == ids.index(23) + 1, pia_path
         if 1015 in ids:
-            assert ids.index(23) < ids.index(1015), pia_path
+            assert ids.index(24) < ids.index(1015), pia_path
             default = next(v for v in vs if v.get("id") == 1015)
-            assert default["defaultval"] & 0x07C00000 == 0, pia_path
+            assert default["defaultval"] & 0x7FC00000 == 0, pia_path
         for var_id, var_name, mask, opt_names, opt_values in [
                 (21, "Fast", "0xFFDFFFFF", ["Off", "On"], [0, 0x200000]),
                 (22, "Start Stage", "0xFE3FFFFF",
@@ -287,6 +317,11 @@ def main(argv):
             assert int(var["address"], 16) == 0xFA000000
             assert [o["name"] for o in var["options"]] == opt_names
             assert [int(o["value"], 16) for o in var["options"]] == opt_values
+        st = next(v for v in vs if v.get("id") == 24)
+        assert st["name"] == "Sound Test" and st["persist"] is True
+        assert st["defaultval"] == 0 and st["mask"] == "0x87FFFFFF"
+        assert st["options"][0]["name"] == "Off"
+        assert int(st["options"][0]["value"], 16) == 0
 
     rbf = core / BITSTREAM
     print(f"bitstream {rbf.stat().st_size} B md5 {hashlib.md5(rbf.read_bytes()).hexdigest()}")
