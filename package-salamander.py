@@ -35,7 +35,7 @@ assert len(BITSTREAM) <= 15
 
 
 def add_controls(path, default):
-    """Controls variable (id 20) drives dipsw[20], the button-layout
+    """Button Layout variable (id 20) drives dipsw[20], the button-layout
     bit: 1 = 2-button (Salamander), 0 = 3-button (Life Force Japan:
     Power-up/Shot/Missile on IN1 bits 4/5/6). It must be a real
     persisted variable: the preset Default word alone does not reach
@@ -44,7 +44,7 @@ def add_controls(path, default):
     Missile missing)."""
     d = json.loads(path.read_text())
     vs = [v for v in d["interact"]["variables"] if v.get("id") != 20]
-    var = {"name": "Controls", "id": 20, "type": "list", "enabled": True,
+    var = {"name": "Button Layout", "id": 20, "type": "list", "enabled": True,
            "persist": True, "address": "0xfa000000", "defaultval": default,
            "mask": "0xFFEFFFFF",
            "options": [{"name": "2 Buttons", "value": "0x100000"},
@@ -91,8 +91,8 @@ def add_fast(path):
     1 = On (main CPU at 1.5x, 13.824 MHz -- see jtsala_gx400_cen),
     0 = Off (stock 9.216 MHz). Active-high so every existing
     default word (0x1742ff etc.) already means Off. Persistent,
-    default Off, placed right after Controls (id 20) in the core
-    interact.json and every preset. Like Controls it must be a
+    default Off, placed right after Button Layout (id 20) in the core
+    interact.json and every preset. Like Button Layout it must be a
     real persisted variable, not just a preset Default word bit."""
     _add_list_var(path, 21, "Fast Mode", "0xFFDFFFFF",
                   [("Off", 0), ("On", 0x200000)], after_id=20)
@@ -167,6 +167,31 @@ def add_sound_test_mode(path):
                   defaultval=1)
 
 
+MENU_ORDER = ["Fast Mode", "Coinage", "Coin A", "Coin B",
+              "Coin Slot(s)", "Difficulty", "Start Stage", "Start Loop",
+              "Lives", "Max Credit(s)", "Bonus Life", "Demo Sounds",
+              "Cabinet", "Flip Screen", "Button Layout", "Sound Test",
+              "Sound Test Mode", "Service Mode"]
+
+def order_menu(path):
+    """Syl's Core Settings order (2026-12-20), after the system
+    Controls and Load Game entries PocketOS puts first. Also drop
+    the grey jtframe Default word (id 1015): every useful bit is
+    covered by a real variable, and the uncovered bits (unused
+    IN0[6], Sound Test track/mode in normal entries) must stay 1,
+    which is exactly what PocketOS composes for an uncovered bit.
+    Life Force (Japan) substitutes Coin A / Coin B / Bonus Life
+    for Coinage / Max Credit(s) in the same slots."""
+    d = json.loads(path.read_text())
+    vs = [v for v in d["interact"]["variables"] if v.get("id") != 1015]
+    for v in vs:
+        if v.get("id") == 20:
+            v["name"] = "Button Layout"
+    vs.sort(key=lambda v: MENU_ORDER.index(v["name"])
+            if v["name"] in MENU_ORDER else len(MENU_ORDER))
+    d["interact"]["variables"] = vs
+    path.write_text(json.dumps(d, indent="\t") + "\n")
+
 def dump(o):
     return json.dumps(o, indent="\t") + "\n"
 
@@ -202,9 +227,10 @@ def main(argv):
         if _slot["name"] == "Arcade Game":
             _slot["name"] = "Game"
     _dj.write_text(dump(_d))
-    # Core Settings: Controls (id 20), Fast Mode (id 21), Start Stage
-    # (id 22), Start Loop (id 23). The stage tree's core
-    # interact.json already carries Controls; add it only if
+    # Core Settings: Button Layout (id 20), Fast Mode (id 21),
+    # Start Stage (id 22), Start Loop (id 23), reordered by
+    # order_menu below. The stage tree's core interact.json
+    # already carries the layout variable; add it only if
     # missing, then always (re)add the rest after it in order.
     core_interact = core / "interact.json"
     _ids = [v.get("id") for v in
@@ -337,10 +363,14 @@ def main(argv):
             mra.read_text().replace("Lifeforce", "Life Force")
             .replace(f"<name>{base}</name>", f"<name>{name}</name>"))
 
+    # Menu order + no grey Default entry, core and every preset.
+    for _p in [core_interact] + sorted(pia.rglob("*.json")):
+        order_menu(_p)
+
     # Package assertions (release rules, Syl 2026-12-18): five MRAs
     # beside their instance JSONs, none in common/, zero .rom in a
-    # release zip, syltendo signature icon, Controls/Fast Mode/Start
-    # Stage/Start Loop (ids 20-23, in order, before Default 1015)
+    # release zip, syltendo signature icon, Button Layout/Fast Mode/Start
+    # Stage/Start Loop (ids 20-23) in Syl menu order, no Default
     # in core + all five presets, with stock defaults (Fast Mode Off,
     # stage 1, loop 1) and preset Default words keeping bits
     # 22-26 clear so they still mean stage 1 / loop 1.
@@ -366,13 +396,11 @@ def main(argv):
             for n in VERSIONS + ALTERNATIVES] + st_preset_paths:
         vs = json.loads(pia_path.read_text())["interact"]["variables"]
         ids = [v.get("id") for v in vs]
-        assert ids.index(21) == ids.index(20) + 1, pia_path
-        assert ids.index(22) == ids.index(21) + 1, pia_path
-        assert ids.index(23) == ids.index(22) + 1, pia_path
-        if 1015 in ids:
-            assert ids.index(23) < ids.index(1015), pia_path
-            default = next(v for v in vs if v.get("id") == 1015)
-            assert default["defaultval"] & 0x07C00000 == 0, pia_path
+        assert 1015 not in ids, pia_path  # no grey Default entry
+        names = [v["name"] for v in vs]
+        assert names == sorted(names, key=MENU_ORDER.index), pia_path
+        layout = next(v for v in vs if v.get("id") == 20)
+        assert layout["name"] == "Button Layout", pia_path
         for var_id, var_name, mask, opt_names, opt_values in [
                 (21, "Fast Mode", "0xFFDFFFFF", ["Off", "On"], [0, 0x200000]),
                 (22, "Start Stage", "0xFE3FFFFF",
@@ -390,7 +418,6 @@ def main(argv):
             assert [int(o["value"], 16) for o in var["options"]] == opt_values
         if pia_path in st_preset_paths:
             # Dedicated entries: starting track + active-low mode On.
-            assert ids.index(24) == ids.index(23) + 1, pia_path
             st = next(v for v in vs if v.get("id") == 24)
             assert st["name"] == "Sound Test" and st["persist"] is True
             assert st["mask"] == "0x87FFFFFF" and st["defaultval"] == 1
@@ -402,9 +429,6 @@ def main(argv):
             # Active-low: On drives bit 31 to 0, Off leaves it 1.
             assert int(mode["options"][0]["value"], 16) == 0x80000000
             assert int(mode["options"][1]["value"], 16) == 0
-            assert ids.index(25) == ids.index(24) + 1, pia_path
-            if 1015 in ids:
-                assert ids.index(25) < ids.index(1015), pia_path
         else:
             # Normal entries + core: no Sound Test setting at all,
             # and no mode variable (bit 31 stays 1 = normal play).
