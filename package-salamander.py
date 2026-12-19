@@ -87,14 +87,14 @@ def _add_list_var(path, var_id, name, mask, options, after_id, defaultval=0):
 
 
 def add_fast(path):
-    """Fast variable (id 21) drives dipsw[21], ACTIVE-HIGH:
+    """Fast Mode variable (id 21) drives dipsw[21], ACTIVE-HIGH:
     1 = On (main CPU at 1.5x, 13.824 MHz -- see jtsala_gx400_cen),
     0 = Off (stock 9.216 MHz). Active-high so every existing
     default word (0x1742ff etc.) already means Off. Persistent,
     default Off, placed right after Controls (id 20) in the core
     interact.json and every preset. Like Controls it must be a
     real persisted variable, not just a preset Default word bit."""
-    _add_list_var(path, 21, "Fast", "0xFFDFFFFF",
+    _add_list_var(path, 21, "Fast Mode", "0xFFDFFFFF",
                   [("Off", 0), ("On", 0x200000)], after_id=20)
 
 
@@ -103,7 +103,7 @@ def add_start_stage(path):
     ACTIVE-HIGH: 0 = stage 1 .. 5 = stage 6 (see the
     substitution in jtsala_main). Active-high so every existing
     default word already means stage 1. Persistent, default
-    stage 1, placed right after Fast (id 21) in the core
+    stage 1, placed right after Fast Mode (id 21) in the core
     interact.json and every preset, before Default (id 1015)."""
     _add_list_var(path, 22, "Start Stage", "0xFE3FFFFF",
                   [(str(stage), (stage - 1) << 22) for stage in range(1, 7)],
@@ -202,7 +202,7 @@ def main(argv):
         if _slot["name"] == "Arcade Game":
             _slot["name"] = "Game"
     _dj.write_text(dump(_d))
-    # Core Settings: Controls (id 20), Fast (id 21), Start Stage
+    # Core Settings: Controls (id 20), Fast Mode (id 21), Start Stage
     # (id 22), Start Loop (id 23). The stage tree's core
     # interact.json already carries Controls; add it only if
     # missing, then always (re)add the rest after it in order.
@@ -249,7 +249,7 @@ def main(argv):
         "* Shot on B, Missile on A, Shot+Missile on X, Coin on Select,\n"
         "  Start on Start; Life Force (Japan) also has Power-up on Y\n"
         "* DIP switches in Core Settings (the game has no Free Play)\n"
-        "* Fast in Core Settings (Off by default): On runs the main CPU\n"
+        "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
         "  at 1.5x to reduce slowdown; game speed and music stay stock\n"
         "* Start Stage (1-6) and Start Loop (1-4) in Core Settings:\n"
         "  a new game starts at the selected stage and loop\n"
@@ -339,9 +339,9 @@ def main(argv):
 
     # Package assertions (release rules, Syl 2026-12-18): five MRAs
     # beside their instance JSONs, none in common/, zero .rom in a
-    # release zip, syltendo signature icon, Controls/Fast/Start
+    # release zip, syltendo signature icon, Controls/Fast Mode/Start
     # Stage/Start Loop (ids 20-23, in order, before Default 1015)
-    # in core + all five presets, with stock defaults (Fast Off,
+    # in core + all five presets, with stock defaults (Fast Mode Off,
     # stage 1, loop 1) and preset Default words keeping bits
     # 22-26 clear so they still mean stage 1 / loop 1.
     for name in VERSIONS + ALTERNATIVES:
@@ -374,7 +374,7 @@ def main(argv):
             default = next(v for v in vs if v.get("id") == 1015)
             assert default["defaultval"] & 0x07C00000 == 0, pia_path
         for var_id, var_name, mask, opt_names, opt_values in [
-                (21, "Fast", "0xFFDFFFFF", ["Off", "On"], [0, 0x200000]),
+                (21, "Fast Mode", "0xFFDFFFFF", ["Off", "On"], [0, 0x200000]),
                 (22, "Start Stage", "0xFE3FFFFF",
                  ["1", "2", "3", "4", "5", "6"],
                  [0, 0x400000, 0x800000, 0xC00000, 0x1000000, 0x1400000]),
