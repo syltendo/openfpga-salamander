@@ -22,6 +22,14 @@ from pathlib import Path
 VERSIONS = ["Salamander (version D)", "Life Force (US)",
             "Life Force (Japan)"]
 ALTERNATIVES = ["Salamander (version J)", "Salamander (Tecfri license)"]
+# Dedicated Sound Test menu entries: (entry name, base version whose
+# instance/presets/MRA they mirror, in _alternatives/). The Salamander
+# entry sits in the main menu; Life Force (Japan) has its own stage
+# themes, so it gets an entry under Alternatives. Their presets set
+# dipsw[31] (Sound Test Mode, id 25) and default the Sound Test track
+# to Power of Anger: D-pad changes track instantly, B plays/stops.
+SOUND_TEST_ENTRIES = [("Salamander Sound Test", "Salamander (version D)", False),
+                      ("Life Force (Japan) Sound Test", "Life Force (Japan)", True)]
 BITSTREAM = "bitstream.rbf_r"  # 15 chars: APF maximum, see docstring
 assert len(BITSTREAM) <= 15
 
@@ -47,7 +55,7 @@ def add_controls(path, default):
     path.write_text(json.dumps(d, indent="\t") + "\n")
 
 
-def _add_list_var(path, var_id, name, mask, options, after_id):
+def _add_list_var(path, var_id, name, mask, options, after_id, defaultval=0):
     """Insert/replace a persisted list variable driving dipsw bits
     at 0xFA000000, right after the variable with id `after_id`
     (before Default id 1015 when the anchor is missing).
@@ -62,7 +70,7 @@ def _add_list_var(path, var_id, name, mask, options, after_id):
     var = {"name": name, "id": var_id, "type": "list", "enabled": True,
            "persist": True,
            "address": anchor["address"] if anchor else "0xFA000000",
-           "defaultval": 0, "mask": mask,
+           "defaultval": defaultval, "mask": mask,
            "options": [{"name": opt_name,
                         "value": f"0x{value:08X}" if padded else f"0x{value:X}"}
                        for opt_name, value in options]}
@@ -121,7 +129,7 @@ SOUND_TEST_LFJ = ["Off", "Power of Anger", "Thunderbolt",
     "Planet Ratis", "Slash Fighter", "Combat", "Destroy Them All",
     "Poison of Snake", "Crystal Forever"]  # values 0-7 then 9
 
-def add_sound_test(path, japan=False):
+def add_sound_test(path, japan=False, default=0):
     """Sound Test variable (id 24) drives dipsw[30:27],
     ACTIVE-HIGH: 0 = Off (stock attract), 1-9 = track select
     (see the injection in jtsalamand_game; codes mapped in
@@ -136,7 +144,21 @@ def add_sound_test(path, japan=False):
         options = [(name, i << 27)
                    for i, name in enumerate(SOUND_TEST_SALAMANDER)]
     _add_list_var(path, 24, "Sound Test", "0x87FFFFFF",
-                  options, after_id=23)
+                  options, after_id=23, defaultval=default)
+
+
+def add_sound_test_mode(path):
+    """Sound Test Mode variable (id 25) drives dipsw[31],
+    ACTIVE-HIGH: 1 = dedicated Sound Test entry (D-pad track
+    change, B play/stop, coin/start blocked, attract SFX gated,
+    title overlay -- see jtsala_soundtest). Only the two Sound
+    Test entry presets carry it, default On; normal entries and
+    the core interact.json do not, so bit 31 stays 0 there.
+    Like Controls it must be a real persisted variable, not
+    just a preset Default word bit."""
+    _add_list_var(path, 25, "Sound Test Mode", "0x7FFFFFFF",
+                  [("Off", 0), ("On", 0x80000000)], after_id=24,
+                  defaultval=1)
 
 
 def dump(o):
@@ -220,7 +242,10 @@ def main(argv):
         "* Start Stage (1-6) and Start Loop (1-4) in Core Settings:\n"
         "  a new game starts at the selected stage and loop\n"
         "* Sound Test in Core Settings: pick a track and it plays in\n"
-        "  attract mode; starting a game takes the music back\n\n"
+        "  attract mode; starting a game takes the music back\n"
+        "* Salamander Sound Test entry (Life Force (Japan) Sound Test\n"
+        "  under Alternatives): Left/Right changes track instantly,\n"
+        "  B plays/stops\n\n"
         "Version 0.1.1 (beta)\n")
 
     # Platform
@@ -272,6 +297,37 @@ def main(argv):
         (inst / f"{sub}{name}.mra").write_text(
             mra.read_text().replace("Lifeforce", "Life Force"))
 
+    for name, base, in_alt in SOUND_TEST_ENTRIES:
+        sub = "_alternatives/" if in_alt else ""
+        src_name = base.replace("Life Force", "Lifeforce")
+        base_sub = "_alternatives/" if base in ALTERNATIVES else ""
+        # Instance/input/interact mirror the base version; the
+        # source tree may file Life Force under _alternatives/.
+        for kind, dst_dir in [("Assets", inst), ("Input", pin),
+                              ("Interact", pia)]:
+            if kind == "Assets":
+                src_file = src / f"Assets/salam3/syltendo.salam3/{src_name}.json"
+                if not src_file.exists():
+                    src_file = src / f"Assets/salam3/syltendo.salam3/_alternatives/{src_name}.json"
+            else:
+                src_file = src / f"Presets/syltendo.salam3/{kind}/salam3/syltendo.salam3/{src_name}.json"
+                if not src_file.exists():
+                    src_file = src / f"Presets/syltendo.salam3/{kind}/salam3/syltendo.salam3/_alternatives/{src_name}.json"
+            shutil.copyfile(src_file, dst_dir / f"{sub}{name}.json")
+        add_controls(pia / f"{sub}{name}.json", 1 if "Japan" in name else 0)
+        add_fast(pia / f"{sub}{name}.json")
+        add_start_stage(pia / f"{sub}{name}.json")
+        add_loop(pia / f"{sub}{name}.json")
+        add_sound_test(pia / f"{sub}{name}.json",
+                       japan="Japan" in name, default=1)
+        add_sound_test_mode(pia / f"{sub}{name}.json")
+        mra = mra_dir / f"{src_name}.mra"
+        if not mra.exists():
+            mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
+        (inst / f"{sub}{name}.mra").write_text(
+            mra.read_text().replace("Lifeforce", "Life Force")
+            .replace(f"<name>{base}</name>", f"<name>{name}</name>"))
+
     # Package assertions (release rules, Syl 2026-12-18): five MRAs
     # beside their instance JSONs, none in common/, zero .rom in a
     # release zip, syltendo signature icon, Controls/Fast/Start
@@ -284,14 +340,21 @@ def main(argv):
         assert (inst / f"{sub}{name}.mra").exists(), f"MRA missing: {name}"
         assert (inst / f"{sub}{name}.json").exists(), f"instance missing: {name}"
         assert not (common / f"{name}.mra").exists(), f"MRA in common: {name}"
+    for name, base, in_alt in SOUND_TEST_ENTRIES:
+        sub = "_alternatives/" if in_alt else ""
+        assert (inst / f"{sub}{name}.mra").exists(), f"MRA missing: {name}"
+        assert (inst / f"{sub}{name}.json").exists(), f"instance missing: {name}"
+        assert f"<name>{name}</name>" in (inst / f"{sub}{name}.mra").read_text()
     if not with_roms:
         roms = [p for p in stage.rglob("*.rom")]
         assert not roms, f"release zip must ship no ROMs: {roms}"
     icon_md5 = hashlib.md5((core / "icon.bin").read_bytes()).hexdigest()
     assert icon_md5 == "eefa2ff7b4da47e7f94daf68db2f2d26", icon_md5
+    st_preset_paths = [pia / f"{'_alternatives/' if in_alt else ''}{name}.json"
+                       for name, base, in_alt in SOUND_TEST_ENTRIES]
     for pia_path in [core_interact] + [
             pia / f"{'_alternatives/' if n in ALTERNATIVES else ''}{n}.json"
-            for n in VERSIONS + ALTERNATIVES]:
+            for n in VERSIONS + ALTERNATIVES] + st_preset_paths:
         vs = json.loads(pia_path.read_text())["interact"]["variables"]
         ids = [v.get("id") for v in vs]
         assert ids.index(21) == ids.index(20) + 1, pia_path
@@ -301,7 +364,7 @@ def main(argv):
         if 1015 in ids:
             assert ids.index(24) < ids.index(1015), pia_path
             default = next(v for v in vs if v.get("id") == 1015)
-            assert default["defaultval"] & 0x7FC00000 == 0, pia_path
+            assert default["defaultval"] & 0xFFC00000 == 0, pia_path
         for var_id, var_name, mask, opt_names, opt_values in [
                 (21, "Fast", "0xFFDFFFFF", ["Off", "On"], [0, 0x200000]),
                 (22, "Start Stage", "0xFE3FFFFF",
@@ -319,9 +382,24 @@ def main(argv):
             assert [int(o["value"], 16) for o in var["options"]] == opt_values
         st = next(v for v in vs if v.get("id") == 24)
         assert st["name"] == "Sound Test" and st["persist"] is True
-        assert st["defaultval"] == 0 and st["mask"] == "0x87FFFFFF"
+        assert st["mask"] == "0x87FFFFFF"
         assert st["options"][0]["name"] == "Off"
         assert int(st["options"][0]["value"], 16) == 0
+        if pia_path in st_preset_paths:
+            # Dedicated entries: auto-play Power of Anger, mode On.
+            assert st["defaultval"] == 1, pia_path
+            mode = next(v for v in vs if v.get("id") == 25)
+            assert mode["name"] == "Sound Test Mode"
+            assert mode["persist"] is True and mode["defaultval"] == 1
+            assert mode["mask"] == "0x7FFFFFFF"
+            assert [o["name"] for o in mode["options"]] == ["Off", "On"]
+            assert int(mode["options"][1]["value"], 16) == 0x80000000
+            assert ids.index(25) == ids.index(24) + 1, pia_path
+            if 1015 in ids:
+                assert ids.index(25) < ids.index(1015), pia_path
+        else:
+            assert st["defaultval"] == 0, pia_path
+            assert 25 not in ids, pia_path
 
     rbf = core / BITSTREAM
     print(f"bitstream {rbf.stat().st_size} B md5 {hashlib.md5(rbf.read_bytes()).hexdigest()}")
