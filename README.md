@@ -52,8 +52,6 @@ Under Alternatives:
 - **Start Stage** — 1 to 6 (default 1). A new game starts at the selected stage.
 - **Start Loop** — 1 to 4 (default 1). A new game starts on the selected loop, with its higher difficulty.
 
-There are also dedicated **Salamander Sound Test** and **Life Force (Japan) Sound Test** entries in the menu (the second one under Alternatives). They boot straight into a black music-selection screen: the track list with the current track highlighted, D-pad to choose, B to play/stop. No attract mode, and no coins needed.
-
 One thing to know: the original game has no Free Play setting, so coins it is. Changing a setting restarts the game, like flipping a DIP switch on the real board — Start Stage and Start Loop then apply at the next coin/start.
 
 ## Credits

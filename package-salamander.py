@@ -22,15 +22,6 @@ from pathlib import Path
 VERSIONS = ["Salamander (version D)", "Life Force (US)",
             "Life Force (Japan)"]
 ALTERNATIVES = ["Salamander (version J)", "Salamander (Tecfri license)"]
-# Dedicated Sound Test menu entries: (entry name, base version whose
-# instance/presets/MRA they mirror, in _alternatives/). The Salamander
-# entry sits in the main menu; Life Force (Japan) has its own stage
-# themes, so it gets an entry under Alternatives. Their presets set
-# dipsw[31] (Sound Test mode, via the Sound Test mask)
-# and default the Sound Test track
-# to Power of Anger: D-pad changes track instantly, B plays/stops.
-SOUND_TEST_ENTRIES = [("Salamander Sound Test", "Salamander (version D)", False),
-                      ("Life Force (Japan) Sound Test", "Life Force (Japan)", True)]
 BITSTREAM = "bitstream.rbf_r"  # 15 chars: APF maximum, see docstring
 assert len(BITSTREAM) <= 15
 
@@ -51,9 +42,7 @@ def strip_button_layout(path):
     - Life Force (Japan) presets: the Fast Mode variable's
       mask also covers bit 20 and both its option values
       leave it 0 (see add_fast), so the bit is driven low
-      by a real persisted variable -- the same mechanism
-      that drives the Sound Test mode bit 31 low in the
-      dedicated entries. No other variable's options set
+      by a real persisted variable. No other variable's options set
       bit 20, so nothing can raise it back.
     This frees one Core Settings slot in every entry."""
     d = json.loads(path.read_text())
@@ -136,43 +125,10 @@ def add_loop(path):
                   after_id=22)
 
 
-SOUND_TEST_SALAMANDER = ["Off", "Power of Anger", "Fly High",
-    "Planet Ratis", "Starfield", "Burn the Wind", "Destroy Them All",
-    "Poison of Snake", "Peace Again", "Crystal Forever"]
-SOUND_TEST_LFJ = ["Off", "Power of Anger", "Thunderbolt",
-    "Planet Ratis", "Slash Fighter", "Combat", "Destroy Them All",
-    "Poison of Snake", "Crystal Forever"]  # values 0-7 then 9
-
-def add_sound_test(path, japan=False, default=0):
-    """Sound Test starting-track variable (id 24) drives
-    dipsw[30:27]: 1-9 = first track of a dedicated Sound Test
-    entry (codes mapped in simulation). ONLY the two Sound
-    Test entry presets carry it -- normal entries and the core
-    interact.json must not, so there is no Sound Test setting
-    in normal play (Syl, 2026-12-19). Life Force (Japan) has
-    its own stage 2/4/5 themes and no mapped Peace Again, so
-    its preset lists Thunderbolt / Slash Fighter / Combat and
-    skips value 8."""
-    if japan:
-        options = [(name, (i if i < 8 else 9) << 27)
-                   for i, name in enumerate(SOUND_TEST_LFJ)]
-    else:
-        options = [(name, i << 27)
-                   for i, name in enumerate(SOUND_TEST_SALAMANDER)]
-    # Mask also covers dipsw[31], the active-low Sound Test
-    # mode bit: every option value leaves it 0, so a dedicated
-    # entry always runs in Sound Test mode with no separate
-    # Sound Test Mode menu entry (Syl, 2026-12-20). Normal
-    # entries carry no id 24, so bit 31 stays 1 = normal play.
-    _add_list_var(path, 24, "Sound Test", "0x07FFFFFF",
-                  options, after_id=23, defaultval=default)
-
-
-
 MENU_ORDER = ["Fast Mode", "Coinage", "Coin A", "Coin B",
               "Coin Slot(s)", "Difficulty", "Start Stage", "Start Loop",
               "Lives", "Max Credit(s)", "Bonus Life", "Demo Sounds",
-              "Cabinet", "Flip Screen", "Sound Test",
+              "Cabinet", "Flip Screen",
               "Service Mode"]
 
 def order_menu(path):
@@ -180,7 +136,7 @@ def order_menu(path):
     Controls and Load Game entries PocketOS puts first. Also drop
     the grey jtframe Default word (id 1015): every useful bit is
     covered by a real variable, and the uncovered bits (unused
-    IN0[6], Sound Test track/mode in normal entries) must stay 1,
+    IN0[6] and bits 27-31, which the HDL ignores) must stay 1,
     which is exactly what PocketOS composes for an uncovered bit.
     Life Force (Japan) substitutes Coin A / Coin B / Bonus Life
     for Coinage / Max Credit(s) in the same slots."""
@@ -274,10 +230,7 @@ def main(argv):
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
         "  at 1.5x to reduce slowdown; game speed and music stay stock\n"
         "* Start Stage (1-6) and Start Loop (1-4) in Core Settings:\n"
-        "  a new game starts at the selected stage and loop\n"
-        "* Salamander Sound Test entry (Life Force (Japan) Sound Test\n"
-        "  under Alternatives): black music-selection screen,\n"
-        "  D-pad chooses a track, B plays/stops\n\n"
+        "  a new game starts at the selected stage and loop\n\n"
         "Version 0.1.1 (beta)\n")
 
     # Platform
@@ -327,35 +280,6 @@ def main(argv):
         (inst / f"{sub}{name}.mra").write_text(
             mra.read_text().replace("Lifeforce", "Life Force"))
 
-    for name, base, in_alt in SOUND_TEST_ENTRIES:
-        sub = "_alternatives/" if in_alt else ""
-        src_name = base.replace("Life Force", "Lifeforce")
-        base_sub = "_alternatives/" if base in ALTERNATIVES else ""
-        # Instance/input/interact mirror the base version; the
-        # source tree may file Life Force under _alternatives/.
-        for kind, dst_dir in [("Assets", inst), ("Input", pin),
-                              ("Interact", pia)]:
-            if kind == "Assets":
-                src_file = src / f"Assets/salam3/syltendo.salam3/{src_name}.json"
-                if not src_file.exists():
-                    src_file = src / f"Assets/salam3/syltendo.salam3/_alternatives/{src_name}.json"
-            else:
-                src_file = src / f"Presets/syltendo.salam3/{kind}/salam3/syltendo.salam3/{src_name}.json"
-                if not src_file.exists():
-                    src_file = src / f"Presets/syltendo.salam3/{kind}/salam3/syltendo.salam3/_alternatives/{src_name}.json"
-            shutil.copyfile(src_file, dst_dir / f"{sub}{name}.json")
-        add_fast(pia / f"{sub}{name}.json", japan="Japan" in name)
-        add_start_stage(pia / f"{sub}{name}.json")
-        add_loop(pia / f"{sub}{name}.json")
-        add_sound_test(pia / f"{sub}{name}.json",
-                       japan="Japan" in name, default=1)
-        mra = mra_dir / f"{src_name}.mra"
-        if not mra.exists():
-            mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
-        (inst / f"{sub}{name}.mra").write_text(
-            mra.read_text().replace("Lifeforce", "Life Force")
-            .replace(f"<name>{base}</name>", f"<name>{name}</name>"))
-
     # Menu order + no grey Default entry, core and every preset.
     for _p in [core_interact] + sorted(pia.rglob("*.json")):
         order_menu(_p)
@@ -373,21 +297,14 @@ def main(argv):
         assert (inst / f"{sub}{name}.mra").exists(), f"MRA missing: {name}"
         assert (inst / f"{sub}{name}.json").exists(), f"instance missing: {name}"
         assert not (common / f"{name}.mra").exists(), f"MRA in common: {name}"
-    for name, base, in_alt in SOUND_TEST_ENTRIES:
-        sub = "_alternatives/" if in_alt else ""
-        assert (inst / f"{sub}{name}.mra").exists(), f"MRA missing: {name}"
-        assert (inst / f"{sub}{name}.json").exists(), f"instance missing: {name}"
-        assert f"<name>{name}</name>" in (inst / f"{sub}{name}.mra").read_text()
     if not with_roms:
         roms = [p for p in stage.rglob("*.rom")]
         assert not roms, f"release zip must ship no ROMs: {roms}"
     icon_md5 = hashlib.md5((core / "icon.bin").read_bytes()).hexdigest()
     assert icon_md5 == "eefa2ff7b4da47e7f94daf68db2f2d26", icon_md5
-    st_preset_paths = [pia / f"{'_alternatives/' if in_alt else ''}{name}.json"
-                       for name, base, in_alt in SOUND_TEST_ENTRIES]
     for pia_path in [core_interact] + [
             pia / f"{'_alternatives/' if n in ALTERNATIVES else ''}{n}.json"
-            for n in VERSIONS + ALTERNATIVES] + st_preset_paths:
+            for n in VERSIONS + ALTERNATIVES]:
         vs = json.loads(pia_path.read_text())["interact"]["variables"]
         ids = [v.get("id") for v in vs]
         assert 1015 not in ids, pia_path  # no grey Default entry
@@ -418,19 +335,7 @@ def main(argv):
             assert int(var["address"], 16) == 0xFA000000
             assert [o["name"] for o in var["options"]] == opt_names
             assert [int(o["value"], 16) for o in var["options"]] == opt_values
-        if pia_path in st_preset_paths:
-            # Dedicated entries: starting track, mode bit 31
-            # forced low by the Sound Test mask, no mode entry.
-            st = next(v for v in vs if v.get("id") == 24)
-            assert st["name"] == "Sound Test" and st["persist"] is True
-            assert st["mask"] == "0x07FFFFFF" and st["defaultval"] == 1
-            assert 25 not in ids, pia_path  # no Sound Test Mode entry
-            for o in st["options"]:
-                assert not int(o["value"], 16) & 0x80000000
-        else:
-            # Normal entries + core: no Sound Test setting at all
-            # (bit 31 uncovered, stays 1 = normal play).
-            assert 24 not in ids and 25 not in ids, pia_path
+        assert 24 not in ids and 25 not in ids, pia_path  # retired ids stay absent
 
     rbf = core / BITSTREAM
     print(f"bitstream {rbf.stat().st_size} B md5 {hashlib.md5(rbf.read_bytes()).hexdigest()}")
