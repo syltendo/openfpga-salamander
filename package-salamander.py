@@ -34,23 +34,29 @@ BITSTREAM = "bitstream.rbf_r"  # 15 chars: APF maximum, see docstring
 assert len(BITSTREAM) <= 15
 
 
-def add_controls(path, default):
-    """Button Layout variable (id 20) drives dipsw[20], the button-layout
-    bit: 1 = 2-button (Salamander), 0 = 3-button (Life Force Japan:
-    Power-up/Shot/Missile on IN1 bits 4/5/6). It must be a real
-    persisted variable: the preset Default word alone does not reach
-    the core (hardware 2026-12-17: Life Force JP ran the 2-button
-    layout -- B=Power-up, A=Shot, X=Shot+Power-up, Y=nothing,
-    Missile missing)."""
+def strip_button_layout(path):
+    """Remove the Button Layout variable (id 20) if present.
+
+    The layout bit dipsw[20] is fixed per version, not a user
+    choice (Syl, 2026-12-20): 1 = 2-button (Salamander / Life
+    Force US), 0 = 3-button (Life Force Japan: Power-up/Shot/
+    Missile on IN1 bits 4/5/6). APF has no hidden interact
+    element -- "enabled": false still shows, greyed, like the
+    jtframe Default word -- so the entry is dropped entirely
+    and the bit is delivered without a menu entry:
+    - 2-button versions: no variable covers bit 20, and
+      PocketOS composes the DIP word from all-ones, so the
+      bit stays 1.
+    - Life Force (Japan) presets: the Fast Mode variable's
+      mask also covers bit 20 and both its option values
+      leave it 0 (see add_fast), so the bit is driven low
+      by a real persisted variable -- the same mechanism
+      that drives Sound Test Mode bit 31 low in the
+      dedicated entries. No other variable's options set
+      bit 20, so nothing can raise it back.
+    This frees one Core Settings slot in every entry."""
     d = json.loads(path.read_text())
     vs = [v for v in d["interact"]["variables"] if v.get("id") != 20]
-    var = {"name": "Button Layout", "id": 20, "type": "list", "enabled": True,
-           "persist": True, "address": "0xfa000000", "defaultval": default,
-           "mask": "0xFFEFFFFF",
-           "options": [{"name": "2 Buttons", "value": "0x100000"},
-                       {"name": "3 Buttons", "value": "0x0"}], "value": 0}
-    idx = next((i for i, v in enumerate(vs) if v.get("id") == 1015), len(vs))
-    vs.insert(idx, var)
     d["interact"]["variables"] = vs
     path.write_text(json.dumps(d, indent="\t") + "\n")
 
@@ -66,15 +72,17 @@ def _add_list_var(path, var_id, name, mask, options, after_id, defaultval=0):
     d = json.loads(path.read_text())
     vs = [v for v in d["interact"]["variables"] if v.get("id") != var_id]
     anchor = next((v for v in vs if v.get("id") == after_id), None)
-    padded = bool(anchor and len(anchor["options"][0]["value"]) > 8)
+    sample = anchor or (vs[0] if vs else None)
+    padded = bool(sample and sample.get("options")
+                  and len(sample["options"][0]["value"]) > 8)
     var = {"name": name, "id": var_id, "type": "list", "enabled": True,
            "persist": True,
-           "address": anchor["address"] if anchor else "0xFA000000",
+           "address": sample["address"] if sample else "0xFA000000",
            "defaultval": defaultval, "mask": mask,
            "options": [{"name": opt_name,
                         "value": f"0x{value:08X}" if padded else f"0x{value:X}"}
                        for opt_name, value in options]}
-    if anchor is None or "value" in anchor:
+    if sample is None or "value" in sample:
         var["value"] = 0
     if anchor is not None:
         idx = vs.index(anchor) + 1
@@ -86,15 +94,20 @@ def _add_list_var(path, var_id, name, mask, options, after_id, defaultval=0):
     path.write_text(json.dumps(d, indent="\t") + "\n")
 
 
-def add_fast(path):
+def add_fast(path, japan=False):
     """Fast Mode variable (id 21) drives dipsw[21], ACTIVE-HIGH:
     1 = On (main CPU at 1.5x, 13.824 MHz -- see jtsala_gx400_cen),
     0 = Off (stock 9.216 MHz). Active-high so every existing
     default word (0x1742ff etc.) already means Off. Persistent,
-    default Off, placed right after Button Layout (id 20) in the core
-    interact.json and every preset. Like Button Layout it must be a
-    real persisted variable, not just a preset Default word bit."""
-    _add_list_var(path, 21, "Fast Mode", "0xFFDFFFFF",
+    default Off. It must be a real persisted variable, not just
+    a preset Default word bit.
+
+    In the Life Force (Japan) presets the mask also covers
+    dipsw[20], the fixed 3-button layout bit: both option
+    values leave it 0, so Fast Mode drives it low with no
+    Button Layout menu entry (see strip_button_layout)."""
+    mask = "0xFFCFFFFF" if japan else "0xFFDFFFFF"
+    _add_list_var(path, 21, "Fast Mode", mask,
                   [("Off", 0), ("On", 0x200000)], after_id=20)
 
 
@@ -170,7 +183,7 @@ def add_sound_test_mode(path):
 MENU_ORDER = ["Fast Mode", "Coinage", "Coin A", "Coin B",
               "Coin Slot(s)", "Difficulty", "Start Stage", "Start Loop",
               "Lives", "Max Credit(s)", "Bonus Life", "Demo Sounds",
-              "Cabinet", "Flip Screen", "Button Layout", "Sound Test",
+              "Cabinet", "Flip Screen", "Sound Test",
               "Sound Test Mode", "Service Mode"]
 
 def order_menu(path):
@@ -183,10 +196,8 @@ def order_menu(path):
     Life Force (Japan) substitutes Coin A / Coin B / Bonus Life
     for Coinage / Max Credit(s) in the same slots."""
     d = json.loads(path.read_text())
-    vs = [v for v in d["interact"]["variables"] if v.get("id") != 1015]
-    for v in vs:
-        if v.get("id") == 20:
-            v["name"] = "Button Layout"
+    vs = [v for v in d["interact"]["variables"]
+          if v.get("id") not in (1015, 20)]
     vs.sort(key=lambda v: MENU_ORDER.index(v["name"])
             if v["name"] in MENU_ORDER else len(MENU_ORDER))
     d["interact"]["variables"] = vs
@@ -227,16 +238,12 @@ def main(argv):
         if _slot["name"] == "Arcade Game":
             _slot["name"] = "Game"
     _dj.write_text(dump(_d))
-    # Core Settings: Button Layout (id 20), Fast Mode (id 21),
-    # Start Stage (id 22), Start Loop (id 23), reordered by
-    # order_menu below. The stage tree's core interact.json
-    # already carries the layout variable; add it only if
-    # missing, then always (re)add the rest after it in order.
+    # Core Settings: Fast Mode (id 21), Start Stage (id 22),
+    # Start Loop (id 23), reordered by order_menu below. No
+    # Button Layout entry anywhere (fixed per version, see
+    # strip_button_layout); order_menu strips id 20 if the
+    # stage tree still carries it.
     core_interact = core / "interact.json"
-    _ids = [v.get("id") for v in
-            json.loads(core_interact.read_text())["interact"]["variables"]]
-    if 20 not in _ids:
-        add_controls(core_interact, 0)
     add_fast(core_interact)
     add_start_stage(core_interact)
     add_loop(core_interact)
@@ -317,8 +324,7 @@ def main(argv):
                         pin / f"{sub}{name}.json")
         shutil.copyfile(src / f"Presets/syltendo.salam3/Interact/salam3/syltendo.salam3/{src_name}.json",
                         pia / f"{sub}{name}.json")
-        add_controls(pia / f"{sub}{name}.json", 1 if "Japan" in name else 0)
-        add_fast(pia / f"{sub}{name}.json")
+        add_fast(pia / f"{sub}{name}.json", japan="Japan" in name)
         add_start_stage(pia / f"{sub}{name}.json")
         add_loop(pia / f"{sub}{name}.json")
         mra = mra_dir / f"{src_name}.mra"
@@ -349,8 +355,7 @@ def main(argv):
                 if not src_file.exists():
                     src_file = src / f"Presets/syltendo.salam3/{kind}/salam3/syltendo.salam3/_alternatives/{src_name}.json"
             shutil.copyfile(src_file, dst_dir / f"{sub}{name}.json")
-        add_controls(pia / f"{sub}{name}.json", 1 if "Japan" in name else 0)
-        add_fast(pia / f"{sub}{name}.json")
+        add_fast(pia / f"{sub}{name}.json", japan="Japan" in name)
         add_start_stage(pia / f"{sub}{name}.json")
         add_loop(pia / f"{sub}{name}.json")
         add_sound_test(pia / f"{sub}{name}.json",
@@ -369,8 +374,9 @@ def main(argv):
 
     # Package assertions (release rules, Syl 2026-12-18): five MRAs
     # beside their instance JSONs, none in common/, zero .rom in a
-    # release zip, syltendo signature icon, Button Layout/Fast Mode/Start
-    # Stage/Start Loop (ids 20-23) in Syl menu order, no Default
+    # release zip, syltendo signature icon, Fast Mode/Start
+    # Stage/Start Loop (ids 21-23) in Syl menu order, no Default
+    # and no Button Layout entry (id 20, fixed per version)
     # in core + all five presets, with stock defaults (Fast Mode Off,
     # stage 1, loop 1) and preset Default words keeping bits
     # 22-26 clear so they still mean stage 1 / loop 1.
@@ -397,12 +403,20 @@ def main(argv):
         vs = json.loads(pia_path.read_text())["interact"]["variables"]
         ids = [v.get("id") for v in vs]
         assert 1015 not in ids, pia_path  # no grey Default entry
+        assert 20 not in ids, pia_path  # no Button Layout entry
         names = [v["name"] for v in vs]
         assert names == sorted(names, key=MENU_ORDER.index), pia_path
-        layout = next(v for v in vs if v.get("id") == 20)
-        assert layout["name"] == "Button Layout", pia_path
+        # Fixed layout bit 20: no option anywhere may set it;
+        # Japan presets drive it low via the Fast Mode mask,
+        # other entries leave it uncovered (= 1, 2-button).
+        for v in vs:
+            for o in v.get("options", []):
+                assert not int(o["value"], 16) & 0x100000, pia_path
+        japan = "Japan" in pia_path.name
         for var_id, var_name, mask, opt_names, opt_values in [
-                (21, "Fast Mode", "0xFFDFFFFF", ["Off", "On"], [0, 0x200000]),
+                (21, "Fast Mode",
+                 "0xFFCFFFFF" if japan else "0xFFDFFFFF",
+                 ["Off", "On"], [0, 0x200000]),
                 (22, "Start Stage", "0xFE3FFFFF",
                  ["1", "2", "3", "4", "5", "6"],
                  [0, 0x400000, 0x800000, 0xC00000, 0x1000000, 0x1400000]),

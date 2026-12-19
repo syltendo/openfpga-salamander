@@ -47,7 +47,7 @@ Under Alternatives:
 ## Core settings
 
 - Coinage, Lives, Coin Slot(s), Max Credit(s), Difficulty, Demo Sounds, Flip Screen, Service Mode, Cabinet — the arcade DIP switches.
-- **Button Layout** — 2 Buttons, or 3 Buttons for Life Force (Japan)'s Power-up. Set correctly by default for each version.
+- The button layout is fixed per version, no setting to change: 2 Buttons for Salamander and Life Force (US), 3 Buttons for Life Force (Japan)'s Power-up.
 - **Fast Mode** — Off by default. On runs the main CPU at 1.5x to reduce slowdown; game speed and music stay stock.
 - **Start Stage** — 1 to 6 (default 1). A new game starts at the selected stage.
 - **Start Loop** — 1 to 4 (default 1). A new game starts on the selected loop, with its higher difficulty.
