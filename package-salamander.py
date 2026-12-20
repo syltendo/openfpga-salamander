@@ -218,7 +218,7 @@ def main(argv):
             "author": "syltendo",
             "url": "https://github.com/syltendo/openfpga-salamander",
             "version": "0.1.1",
-            "date_release": "2026-12-19",
+            "date_release": "2026-12-20",
         },
         "framework": {
             "target_product": "Analogue Pocket",

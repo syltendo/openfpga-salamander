@@ -10,7 +10,7 @@ with a different memory map, different sound hardware (Z80 + YM2151 +
 K007232 sample chip + VLM5030 speech, instead of the K005289/K005290 pair),
 and 2-player simultaneous play.
 
-## Status (2026-12-17)
+## Status (2026-12-20)
 
 - Playable on hardware: attract with demo sound, coin/start, two
   players, service mode, flip screen. Five versions packaged:
@@ -20,7 +20,10 @@ and 2-player simultaneous play.
 - Controls: Shot on B, Missile on A, Shot+Missile on X, Coin on
   Select, Start on Start; Life Force (Japan) also has Power-up on Y.
   DIP switches are in Core Settings; the game has no Free Play.
-- First release v0.1.0 (beta) prepared; not yet published.
+- v0.1.0 was published on 2026-12-17. v0.1.1 adds Fast Mode
+  (main CPU at 1.75x, off by default), Start Stage, Start Loop
+  and the Player 1 is ship choice, with the button layout fixed
+  per version and a plain black Home screen.
 - No beta lock: this core never requires a `beta.bin`.
 - Packaging: the bitstream file must be named `bitstream.rbf_r`.
   Analogue's APF documentation caps `cores[].filename` in
