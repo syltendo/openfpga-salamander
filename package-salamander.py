@@ -140,8 +140,8 @@ def add_ship(path):
                   after_id=23)
 
 
-MENU_ORDER = ["Fast Mode", "Coinage", "Coin A", "Coin B",
-              "Coin Slot(s)", "Difficulty", "Start Stage", "Start Loop",
+MENU_ORDER = ["Coinage", "Coin A", "Coin B",
+              "Coin Slot(s)", "Difficulty", "Fast Mode", "Start Stage", "Start Loop",
               "Player 1 is",
               "Lives", "Max Credit(s)", "Bonus Life", "Demo Sounds",
               "Cabinet", "Flip Screen",
