@@ -15,7 +15,7 @@ Grab the latest zip from the [Releases](https://github.com/syltendo/openfpga-sal
 ## Install
 
 1. Unzip at the root of your Pocket SD card.
-2. Build your ROMs from your own MAME sets with the mra tool (the .mra files are in `Assets/salamander/common`).
+2. Build your ROMs from your own MAME sets with the mra tool (the .mra files are in `Assets/salamander/syltendo.salamander`, next to the game entries).
 3. Place the .rom files in `Assets/salamander/common`.
 
 No ROMs are included in this repo or in the release zip.
@@ -46,10 +46,14 @@ Under Alternatives:
 
 ## Core settings
 
-- Coinage, Lives, Coin Slot(s), Max Credit(s), Difficulty, Demo Sounds, Flip Screen, Service Mode, Cabinet — the arcade DIP switches.
-- **Controls** — 2 Buttons, or 3 Buttons for Life Force (Japan)'s Power-up. Set correctly by default for each version.
+- Coinage, Coin Slot(s), Difficulty, Lives, Max Credit(s), Demo Sounds, Cabinet, Flip Screen and Service Mode — the arcade DIP switches. Life Force (Japan) has Coin A, Coin B and Bonus Life instead of Coinage and Max Credit(s).
+- The button layout is fixed per version, with no setting to change: 2 Buttons for Salamander (both versions), Life Force (US) and the Tecfri license version, and 3 Buttons for Life Force (Japan)'s Power-up.
+- **Fast Mode** — Off by default. On runs the main CPU at 1.75x to reduce slowdown; game speed and music stay stock.
+- **Start Stage** — 1 to 6 (default 1). A new game starts at the selected stage.
+- **Start Loop** — 1 to 4 (default 1). A new game starts on the selected loop, with its higher difficulty.
+- **Player 1 is** — Vic Viper (default) or Lord British. Lord British starts you on the player 2 side: red ship, right-side score and credits, and on Life Force (Japan) its own power-up bar order. In two-player docked play the two pads simply exchange ships.
 
-One thing to know: the original game has no Free Play setting, so coins it is. Changing a setting restarts the game, like flipping a DIP switch on the real board.
+Settings are per version, not global: if you want Fast Mode on Salamander and on Life Force, turn it on in each one. One thing to know: the original game has no Free Play setting, so coins it is. Changing a setting restarts the game, like flipping a DIP switch on the real board — Start Stage and Start Loop then apply at the next coin/start.
 
 ## Credits
 

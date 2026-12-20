@@ -83,9 +83,47 @@ assign st_dout = status_data;
 // Diagnostic forcing removed 2026-12-17: the fault was downstream in
 // jtsala_main's cpu_din mux (active-high read strobes in a case(1'b0)
 // mux), not in the PocketOS DIP write path.
-wire [23:0] dipsw_eff = dipsw == 32'hffff_ffff ? 24'h1742ff : dipsw[23:0];
-reg  [23:0] dipsw_prev = 24'h1742ff;
-wire        dip_changed = dipsw_eff != dipsw_prev;
+wire [31:0] dipsw_eff = dipsw == 32'hffff_ffff ? 32'h0817_42ff : dipsw;
+// Fast setting (Core Settings, interact id 21): spare DIP bit 21,
+// ACTIVE-HIGH -- 1 = On (CPU at 1.75x, see jtsala_gx400_cen),
+// 0 = Off (stock timing). Active-high so every existing default
+// word (32'h001742ff above and the preset Default words) already
+// means Off; no preset word changes needed. Bit 21 is not exposed
+// to the game (IN0/IN1/IN2 below never carry it), so no masking
+// is needed. Toggling it changes dipsw_eff, which pulses the
+// warm-reset stretch below like any other DIP change.
+wire        fast_cpu = dipsw_eff[21];
+// Start Stage (interact id 22, bits [24:22]) and Start Loop
+// (interact id 23, bits [26:25]), both ACTIVE-HIGH with
+// 0 = stage 1 / loop 1, so every existing default word already
+// means stock. The substitution itself lives in jtsala_main
+// (armed by a new game start, applied to the init clears of the
+// stage/loop bytes); neither field is exposed to the game as an
+// input. Bits [31:27] remain unused.
+wire  [2:0] start_stage = dipsw_eff[24:22]; // 0 = stage 1 .. 5 = stage 6
+wire  [1:0] start_loop  = dipsw_eff[26:25]; // 0 = loop 1 .. 3 = loop 4
+// Player 1 is (interact id 24, dipsw[27]), ACTIVE-LOW: 1 = Vic
+// Viper (stock: pad 1 drives player 1), 0 = Lord British (pads
+// swapped below, so pad 1 coins/starts/drives player 2 and the
+// game itself gives it the red ship, the right-side HUD and, on
+// Life Force (Japan), the Lord British power-up bar order).
+// Active-low so an uncovered bit -- PocketOS composes the DIP
+// word from all-ones -- can never swap by accident; the
+// pre-write default word above carries bit 27 = 1 for the same
+// reason. Bits [31:28] remain unused.
+wire        ship_swap   = ~dipsw_eff[27];
+reg  [31:0] dipsw_prev = 32'h0817_42ff;
+// Start Stage/Loop bits are excluded from dip_changed: the
+// selection is only read at the next game start, so it must not
+// add a warm-reset stretch of its own. Note the Pocket shell
+// still pulses its own brief reset on ANY dipsw word change
+// (jtframe_pocket_cfg dipsw_rst, ORed into rst in
+// jtframe_pocket_base), so changing the selection in Core
+// Settings does restart the core to attract like any other
+// setting -- the new selection then applies at the next
+// coin/start. The exclusion keeps that to the shell's brief
+// pulse instead of the ~10 ms stretch below.
+wire        dip_changed = ((dipsw_eff ^ dipsw_prev) & ~32'h0fc0_0000) != 32'd0;
 
 always @(posedge clk) dipsw_prev <= dipsw_eff;
 
@@ -128,6 +166,7 @@ end
 jtsala_gx400_cen u_cen(
 	.clk                 ( clk               ),
 	.vsync60             ( 1'b0              ),
+	.cpu_fast            ( fast_cpu          ), // Fast On: CPU 1.75x
 	.cen_12              ( pxl2_cen          ),
 	.cen_6               ( pxl_cen           ),
 	.cen_6b              ( pxl_cenb          ),
@@ -159,7 +198,12 @@ jtsala_gx400_cen u_cen(
 // dipsw[7:0]=DSW0 (SW1 coinage), dipsw[15:8]=DSW1 (SW2), dipsw[16]=flip
 // screen (IN0[5], 1=off), dipsw[17]=unused (IN0[6], 1), dipsw[18]=service
 // mode (IN0[7], 1=normal, 0=test), dipsw[19]=cabinet (IN1[7],
-// 0=upright), dipsw[20]=button layout above.
+// 0=upright), dipsw[20]=button layout above, dipsw[21]=Fast
+// setting (1=On, CPU 1.75x; not a game input, see fast_cpu above),
+// dipsw[24:22]=Start Stage (0=stage 1 .. 5=stage 6),
+// dipsw[26:25]=Start Loop (0=loop 1 .. 3=loop 4), consumed by
+// jtsala_main's init substitution; dipsw[27]=Player 1 is
+// (1=Vic Viper, 0=Lord British, pads swapped -- see ship_swap).
 // ---------------------------------------------------------------------------
 
 wire [7:0] in0, in1, in2;
@@ -182,21 +226,31 @@ wire       btn3    = ~dipsw_eff[20]; // DIPSW3[4]: 0 = 3-button layout (Life For
 // the coin routine return immediately, and the start routine ($2C58)
 // still requires credit > 0 with no free-play bypass: the game truly
 // offers no Free Play, so the option keeps its MAME name "Disabled".
-assign in0 = { dipsw_eff[18], dipsw_eff[17], dipsw_eff[16], ~cab_1p[1], ~cab_1p[0], ~service,
-               ~coin[1], ~coin[0] };
+// Player 1 is = Lord British swaps the two pads whole: joystick,
+// coin (Select) and start, so a solo pad 1 coins the right slot,
+// starts player 2 and flies Lord British; docked coop simply
+// exchanges ships. Service stays unswapped (cabinet switch).
+wire [7:0] joy_a = ship_swap ? joystick2 : joystick1;
+wire [7:0] joy_b = ship_swap ? joystick1 : joystick2;
+wire       coin_a  = ship_swap ? coin[1]   : coin[0];
+wire       coin_b  = ship_swap ? coin[0]   : coin[1];
+wire       start_a = ship_swap ? cab_1p[1] : cab_1p[0];
+wire       start_b = ship_swap ? cab_1p[0] : cab_1p[1];
+assign in0 = { dipsw_eff[18], dipsw_eff[17], dipsw_eff[16], ~start_b, ~start_a, ~service,
+               ~coin_b, ~coin_a };
 // IN1/IN2 button bits: 2-button layout bit4=Shot, bit5=Missile;
 // 3-button (Life Force JP) bit4=Power-up, bit5=Shot, bit6=Missile.
 // Pocket X (joystick[6]) asserts Shot and Missile together in both.
 assign in1 = { dipsw_eff[19],
-               btn3 ? (~joystick1[5] | ~joystick1[6]) : 1'b0,
-               btn3 ? (~joystick1[4] | ~joystick1[6]) : (~joystick1[5] | ~joystick1[6]),
-               btn3 ? ~joystick1[7] : (~joystick1[4] | ~joystick1[6]),
-               ~joystick1[2], ~joystick1[3], ~joystick1[0], ~joystick1[1] };
+               btn3 ? (~joy_a[5] | ~joy_a[6]) : 1'b0,
+               btn3 ? (~joy_a[4] | ~joy_a[6]) : (~joy_a[5] | ~joy_a[6]),
+               btn3 ? ~joy_a[7] : (~joy_a[4] | ~joy_a[6]),
+               ~joy_a[2], ~joy_a[3], ~joy_a[0], ~joy_a[1] };
 assign in2 = { 1'b0,
-               btn3 ? (~joystick2[5] | ~joystick2[6]) : 1'b0,
-               btn3 ? (~joystick2[4] | ~joystick2[6]) : (~joystick2[5] | ~joystick2[6]),
-               btn3 ? ~joystick2[7] : (~joystick2[4] | ~joystick2[6]),
-               ~joystick2[2], ~joystick2[3], ~joystick2[0], ~joystick2[1] };
+               btn3 ? (~joy_b[5] | ~joy_b[6]) : 1'b0,
+               btn3 ? (~joy_b[4] | ~joy_b[6]) : (~joy_b[5] | ~joy_b[6]),
+               btn3 ? ~joy_b[7] : (~joy_b[4] | ~joy_b[6]),
+               ~joy_b[2], ~joy_b[3], ~joy_b[0], ~joy_b[1] };
 
 // ---------------------------------------------------------------------------
 // Main board
@@ -254,7 +308,9 @@ jtsala_main u_main(
 	.in0                 ( in0              ),
 	.in1                 ( in1              ),
 	.in2                 ( in2              ),
-	.dipsw               ( dipsw_eff         ),
+	.dipsw               ( dipsw_eff[23:0]   ),
+	.start_stage         ( start_stage       ),
+	.start_loop          ( start_loop        ),
 	.dip_pause           ( dip_pause        ),
 	.debug_bus           ( debug_bus        ),
 	.st_dout             ( st_main          )
