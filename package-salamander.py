@@ -86,7 +86,7 @@ def _add_list_var(path, var_id, name, mask, options, after_id, defaultval=0):
 
 def add_fast(path, japan=False):
     """Fast Mode variable (id 21) drives dipsw[21], ACTIVE-HIGH:
-    1 = On (main CPU at 1.5x, 13.824 MHz -- see jtsala_gx400_cen),
+    1 = On (main CPU at 1.75x, 16.128 MHz -- see jtsala_gx400_cen),
     0 = Off (stock 9.216 MHz). Active-high so every existing
     default word (0x1742ff etc.) already means Off. Persistent,
     default Off. It must be a real persisted variable, not just
@@ -125,8 +125,24 @@ def add_loop(path):
                   after_id=22)
 
 
+def add_ship(path):
+    """Player 1 is variable (id 24) drives dipsw[27],
+    ACTIVE-LOW: 1 = Vic Viper (stock, pad 1 is player 1),
+    0 = Lord British (HDL swaps the pads whole -- joystick,
+    coin, start -- so pad 1 coins/starts/drives player 2 and
+    the game gives it the red ship, right-side HUD and, on
+    Life Force (Japan), the Lord British power-up bar order).
+    Active-low so an uncovered bit (PocketOS composes from
+    all-ones) can never swap by accident. Persistent, default
+    Vic Viper, placed right after Start Loop (id 23)."""
+    _add_list_var(path, 24, "Player 1 is", "0xF7FFFFFF",
+                  [("Vic Viper", 0x8000000), ("Lord British", 0)],
+                  after_id=23)
+
+
 MENU_ORDER = ["Fast Mode", "Coinage", "Coin A", "Coin B",
               "Coin Slot(s)", "Difficulty", "Start Stage", "Start Loop",
+              "Player 1 is",
               "Lives", "Max Credit(s)", "Bonus Life", "Demo Sounds",
               "Cabinet", "Flip Screen",
               "Service Mode"]
@@ -136,7 +152,7 @@ def order_menu(path):
     Controls and Load Game entries PocketOS puts first. Also drop
     the grey jtframe Default word (id 1015): every useful bit is
     covered by a real variable, and the uncovered bits (unused
-    IN0[6] and bits 27-31, which the HDL ignores) must stay 1,
+    IN0[6] and bits 28-31, which the HDL ignores) must stay 1,
     which is exactly what PocketOS composes for an uncovered bit.
     Life Force (Japan) substitutes Coin A / Coin B / Bonus Life
     for Coinage / Max Credit(s) in the same slots."""
@@ -192,6 +208,7 @@ def main(argv):
     add_fast(core_interact)
     add_start_stage(core_interact)
     add_loop(core_interact)
+    add_ship(core_interact)
     core_json = {"core": {
         "magic": "APF_VER_1",
         "metadata": {
@@ -228,9 +245,11 @@ def main(argv):
         "  Start on Start; Life Force (Japan) also has Power-up on Y\n"
         "* DIP switches in Core Settings (the game has no Free Play)\n"
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
-        "  at 1.5x to reduce slowdown; game speed and music stay stock\n"
+        "  at 1.75x to reduce slowdown; game speed and music stay stock\n"
         "* Start Stage (1-6) and Start Loop (1-4) in Core Settings:\n"
-        "  a new game starts at the selected stage and loop\n\n"
+        "  a new game starts at the selected stage and loop\n"
+        "* Player 1 is (Vic Viper / Lord British) in Core Settings:\n"
+        "  Lord British starts you on the player 2 side\n\n"
         "Version 0.1.1 (beta)\n")
 
     # Platform
@@ -269,6 +288,7 @@ def main(argv):
         add_fast(pia / f"{sub}{name}.json", japan="Japan" in name)
         add_start_stage(pia / f"{sub}{name}.json")
         add_loop(pia / f"{sub}{name}.json")
+        add_ship(pia / f"{sub}{name}.json")
         mra = mra_dir / f"{src_name}.mra"
         if not mra.exists():
             mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
@@ -287,11 +307,11 @@ def main(argv):
     # Package assertions (release rules, Syl 2026-12-18): five MRAs
     # beside their instance JSONs, none in common/, zero .rom in a
     # release zip, syltendo signature icon, Fast Mode/Start
-    # Stage/Start Loop (ids 21-23) in Syl menu order, no Default
+    # Stage/Start Loop/Player 1 is (ids 21-24) in Syl menu order, no Default
     # and no Button Layout entry (id 20, fixed per version)
     # in core + all five presets, with stock defaults (Fast Mode Off,
-    # stage 1, loop 1) and preset Default words keeping bits
-    # 22-26 clear so they still mean stage 1 / loop 1.
+    # stage 1, loop 1, Vic Viper) and preset Default words keeping
+    # bits 22-26 clear so they still mean stage 1 / loop 1.
     for name in VERSIONS + ALTERNATIVES:
         sub = "_alternatives/" if name in ALTERNATIVES else ""
         assert (inst / f"{sub}{name}.mra").exists(), f"MRA missing: {name}"
@@ -327,7 +347,10 @@ def main(argv):
                  [0, 0x400000, 0x800000, 0xC00000, 0x1000000, 0x1400000]),
                 (23, "Start Loop", "0xF9FFFFFF",
                  ["1", "2", "3", "4"],
-                 [0, 0x2000000, 0x4000000, 0x6000000])]:
+                 [0, 0x2000000, 0x4000000, 0x6000000]),
+                (24, "Player 1 is", "0xF7FFFFFF",
+                 ["Vic Viper", "Lord British"],
+                 [0x8000000, 0])]:
             var = next(v for v in vs if v.get("id") == var_id)
             assert var["name"] == var_name and var["persist"] is True
             assert var["defaultval"] == 0  # stock: Off / stage 1 / loop 1
@@ -335,7 +358,7 @@ def main(argv):
             assert int(var["address"], 16) == 0xFA000000
             assert [o["name"] for o in var["options"]] == opt_names
             assert [int(o["value"], 16) for o in var["options"]] == opt_values
-        assert 24 not in ids and 25 not in ids, pia_path  # retired ids stay absent
+        assert 25 not in ids, pia_path  # retired ids stay absent
 
     rbf = core / BITSTREAM
     print(f"bitstream {rbf.stat().st_size} B md5 {hashlib.md5(rbf.read_bytes()).hexdigest()}")
