@@ -462,6 +462,13 @@ def main(argv):
     for _p in [core_interact] + sorted(pia.rglob("*.json")):
         order_menu(_p)
 
+    # Minify interact JSONs: PocketOS rejected/ignored the
+    # tab-indented Life Force (Japan) preset (7766 bytes, generic
+    # menu fallback, 2026-12-21); minified it is 4877 bytes.
+    for _p in [core_interact] + sorted(pia.rglob("*.json")):
+        _d = json.loads(_p.read_text())
+        _p.write_text(json.dumps(_d, separators=(",", ":")) + "\n")
+
     # Package assertions (release rules, Syl 2026-12-18): five MRAs
     # beside their instance JSONs, none in common/, zero .rom in a
     # release zip, syltendo signature icon, Fast Mode/Start
