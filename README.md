@@ -8,6 +8,16 @@ This is a new jtframe core based on the GX400-Friends team's work, built on Jote
 
 **Status: beta.** It runs and plays on my Pocket. It has not been tested over a full playthrough, so I can't guarantee everything works perfectly. Feedback is welcome.
 
+## What I added
+
+Beyond the original board, I added a few comfort options I personally missed:
+
+- **Shot+Missile combo** on X, so one button fires both. B is Shot, A is Missile, and Y is Power-up on Life Force (Japan).
+- **Start Stage** (1 to 6) and **Start Loop** (1 to 4) for practice. They are not saved: both reset to 1 every time you launch the core.
+- **Fast Mode** — Off by default. On reduces the slowdowns; it does not remove them completely, and the original timing stays the default.
+- **Player 1 is** — play solo as Vic Viper or Lord British.
+- **Turbo Shot+Missile** — optional autofire (about 12 shots a second) for Shot, Missile and the X combo, never Power-up. This one is in testing for the next release; it is not in the current v0.1.2 download yet.
+
 ## Download
 
 Grab the latest zip from the [Releases](https://github.com/syltendo/openfpga-salamander/releases) page.
