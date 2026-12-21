@@ -41,11 +41,11 @@ Under Alternatives:
 | A | Missile |
 | X | Shot + Missile |
 | Y | Power-up (Life Force Japan only) |
-| R | Turbo Shot |
+| R | Turbo Shot+Missile |
 | Select | Coin |
 | Start | Start |
 
-Hold **Turbo Shot** to pulse Shot only, about 20 times a second. Missile and Power-up are never pulsed, and the normal Shot, Missile and Shot + Missile buttons keep their original behaviour.
+Hold **Turbo Shot+Missile** to pulse Shot and Missile together, about 20 times a second. Power-up is never pulsed, and the normal Shot, Missile and Shot + Missile buttons keep their original behaviour.
 
 ## Core settings
 

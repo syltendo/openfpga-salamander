@@ -142,16 +142,16 @@ def add_ship(path):
                   after_id=23)
 
 
-def add_turbo_shot_input(path, japan=False):
-    """Add the dedicated Turbo Shot button to an input.json.
+def add_turbo_input(path, japan=False):
+    """Add the dedicated Turbo Shot+Missile button to an input.json.
 
-    Turbo Shot is joystick button 5 in the HDL (joystick[8],
+    Turbo Shot+Missile is joystick button 5 in the HDL (joystick[8],
     JTFRAME_BUTTONS=5), defaulting to R (pad_trig_r). It keeps
     input id 6, after the existing Coin (4) and Start (5), so
     existing remaps keep their ids. The stage tree predates the
     button, so packaging normalizes core input.json and every
     preset: Shot/Missile/Shot+Missile everywhere, Power-up only
-    on Life Force (Japan), Turbo Shot everywhere, then Coin and
+    on Life Force (Japan), Turbo Shot+Missile everywhere, then Coin and
     Start with their established ids and keys."""
     d = json.loads(path.read_text())
     mappings = [
@@ -162,7 +162,7 @@ def add_turbo_shot_input(path, japan=False):
     if japan:
         mappings.append({"id": 3, "name": "Power-up", "key": "pad_btn_y"})
     mappings += [
-        {"id": 6, "name": "Turbo Shot", "key": "pad_trig_r"},
+        {"id": 6, "name": "Turbo Shot+Missile", "key": "pad_trig_r"},
         {"id": 4, "name": "Coin", "key": "pad_btn_select"},
         {"id": 5, "name": "Start", "key": "pad_btn_start"},
     ]
@@ -176,9 +176,9 @@ def set_turbo_button_map(path):
     The instance memory write at 0xfc000000 carries six nibbles,
     one per core button; selectors 0-5 are physical A/B/X/Y/L/R
     and F disables a button. Shot/Missile/Shot+Missile/Power-up
-    keep B/A/X/Y (1/0/2/3); Turbo Shot, the fifth button, gets
+    keep B/A/X/Y (1/0/2/3); Turbo Shot+Missile, the fifth button, gets
     R (5): 0xFF3201 -> 0xF53201. Without this the fifth nibble
-    stays F and Turbo Shot is disabled in the shell no matter
+    stays F and Turbo Shot+Missile is disabled in the shell no matter
     what input.json says."""
     d = json.loads(path.read_text())
     writes = d["instance"]["memory_writes"]
@@ -251,10 +251,10 @@ def main(argv):
         if _slot["name"] == "Arcade Game":
             _slot["name"] = "Game"
     _dj.write_text(dump(_d))
-    # Core input: add Turbo Shot on R (see add_turbo_shot_input).
+    # Core input: add Turbo Shot+Missile on R (see add_turbo_input).
     # The core-level file lists Power-up too, as before; presets
     # below omit it except on Life Force (Japan).
-    add_turbo_shot_input(core / "input.json", japan=True)
+    add_turbo_input(core / "input.json", japan=True)
     # Core Settings: Fast Mode (id 21), Start Stage (id 22),
     # Start Loop (id 23), reordered by order_menu below. No
     # Button Layout entry anywhere (fixed per version, see
@@ -299,8 +299,8 @@ def main(argv):
         "  in Assets/salamander/syltendo.salamander, then place the .rom files in Assets/salamander/common\n"
         "* Shot on B, Missile on A, Shot+Missile on X, Coin on Select,\n"
         "  Start on Start; Life Force (Japan) also has Power-up on Y\n"
-        "* Turbo Shot on R: hold it to pulse Shot only, about 20 times\n"
-        "  a second. Missile and Power-up are never pulsed\n"
+        "* Turbo Shot+Missile on R: hold it to pulse Shot and Missile\n"
+        "  together, about 20 times a second. Power-up is never pulsed\n"
         "* DIP switches in Core Settings (the game has no Free Play)\n"
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
         "  at 1.75x to reduce slowdown; game speed and music stay stock\n"
@@ -345,7 +345,7 @@ def main(argv):
                         pin / f"{sub}{name}.json")
         shutil.copyfile(src / f"Presets/syltendo.salam3/Interact/salam3/syltendo.salam3/{src_name}.json",
                         pia / f"{sub}{name}.json")
-        add_turbo_shot_input(pin / f"{sub}{name}.json",
+        add_turbo_input(pin / f"{sub}{name}.json",
                              japan="Japan" in name)
         set_turbo_button_map(inst / f"{sub}{name}.json")
         add_fast(pia / f"{sub}{name}.json", japan="Japan" in name)
@@ -433,8 +433,8 @@ def main(argv):
         mappings = json.loads(input_path.read_text())[
             "input"]["controllers"][0]["mappings"]
         by_name = {m["name"]: m for m in mappings}
-        assert by_name["Turbo Shot"] == {
-            "id": 6, "name": "Turbo Shot", "key": "pad_trig_r"}, input_path
+        assert by_name["Turbo Shot+Missile"] == {
+            "id": 6, "name": "Turbo Shot+Missile", "key": "pad_trig_r"}, input_path
         assert by_name["Coin"]["id"] == 4 and by_name["Start"]["id"] == 5
         assert ("Power-up" in by_name) is japan, input_path
         assert len(mappings) == (7 if japan else 6), input_path
