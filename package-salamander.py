@@ -370,7 +370,8 @@ def main(argv):
         "  Start on Start; Life Force (Japan) also has Power-up on Y\n"
         "* Turbo Shot+Missile in Core Settings (Off by default): On pulses\n"
         "  held Shot and Missile about 12 times a second. Power-up is\n"
-        "  never pulsed, and firing with X never activates it\n"
+        "  never pulsed, and firing with X never activates it, but\n"
+        "  pressing Y while holding X still does\n"
         "* DIP switches in Core Settings (the game has no Free Play)\n"
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
         "  at 1.75x to reduce slowdown; game speed and music stay stock\n"
@@ -508,8 +509,11 @@ def main(argv):
             assert var["defaultval"] == checked, (pia_path, var)
             assert var["value"] == layout, (pia_path, var)
             assert var["value_off"] == bit | layout, (pia_path, var)
+            # Service Mode mask also clears layout bit20 on Japan
+            # (value 0 drives 3-button); elsewhere layout=bit20.
+            mask_bits = bit | (0x100000 if var_name == "Service Mode" else 0)
             assert int(var["mask"], 16) == \
-                0xFFFFFFFF & ~(bit | layout), (pia_path, var)
+                0xFFFFFFFF & ~mask_bits, (pia_path, var)
         japan = "Japan" in pia_path.name
         for var_id, var_name, mask, opt_names, opt_values, persist in [
                 (21, "Fast Mode",
