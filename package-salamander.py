@@ -108,7 +108,18 @@ def add_fast(path, japan=False):
                   [("Off", 0), ("On", 0x200000)], after_id=20)
 
 
-def add_start_stage(path):
+STAGE_NAMES = ["1 Bionic Germ", "2 Meteorite Space",
+               "3 Burning Chaos", "4 Volcano Area",
+               "5 Asteroid Hell", "6 Fortress Zone"]
+# Life Force (Japan) renamed the stages after the body it is set
+# inside; longest label is exactly APF's 23-char option limit.
+STAGE_NAMES_JAPAN = ["1 Stomach Muscle Zone", "2 Kidney Zone",
+                     "3 Stomach Inner Chamber", "4 Liver Zone",
+                     "5 Lung Zone", "6 Brain Area"]
+assert all(len(n) <= 23 for n in STAGE_NAMES + STAGE_NAMES_JAPAN)
+
+
+def add_start_stage(path, japan=False):
     """Start Stage variable (id 22) drives dipsw[24:22],
     ACTIVE-HIGH: 0 = stage 1 .. 5 = stage 6 (see the
     substitution in jtsala_main). Active-high so every existing
@@ -116,8 +127,9 @@ def add_start_stage(path):
     (Syl, 2026-12-21): every launch starts back at stage 1.
     Placed right after Fast Mode (id 21) in the core
     interact.json and every preset, before Default (id 1015)."""
+    names = STAGE_NAMES_JAPAN if japan else STAGE_NAMES
     _add_list_var(path, 22, "Start Stage", "0xFE3FFFFF",
-                  [(str(stage), (stage - 1) << 22) for stage in range(1, 7)],
+                  [(name, stage << 22) for stage, name in enumerate(names)],
                   after_id=21, persist=False)
 
 
@@ -375,8 +387,10 @@ def main(argv):
         "* DIP switches in Core Settings (the game has no Free Play)\n"
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
         "  at 1.75x to reduce slowdown; game speed and music stay stock\n"
-        "* Start Stage (1-6) and Start Loop (1-4) in Core Settings:\n"
-        "  a new game starts at the selected stage and loop. Start Stage\n"
+        "* Start Stage (stages shown by name) and Start Loop (1-4)\n"
+        "  in Core Settings: a new game starts at the selected stage\n"
+        "  and loop. Life Force (Japan) shows its own stage names.\n"
+        "  Start Stage\n"
         "  and Start Loop are not saved: both reset to 1 every time you\n"
         "  launch the core\n"
         "* Player 1 is (Vic Viper / Lord British) in Core Settings:\n"
@@ -420,7 +434,7 @@ def main(argv):
                              japan="Japan" in name)
         set_button_map(inst / f"{sub}{name}.json")
         add_fast(pia / f"{sub}{name}.json", japan="Japan" in name)
-        add_start_stage(pia / f"{sub}{name}.json")
+        add_start_stage(pia / f"{sub}{name}.json", japan="Japan" in name)
         add_loop(pia / f"{sub}{name}.json")
         add_ship(pia / f"{sub}{name}.json", japan="Japan" in name)
         add_turbo(pia / f"{sub}{name}.json", japan="Japan" in name)
@@ -520,7 +534,7 @@ def main(argv):
                  "0xFFCFFFFF" if japan else "0xFFDFFFFF",
                  ["Off", "On"], [0, 0x200000], True),
                 (22, "Start Stage", "0xFE3FFFFF",
-                 ["1", "2", "3", "4", "5", "6"],
+                 STAGE_NAMES_JAPAN if japan else STAGE_NAMES,
                  [0, 0x400000, 0x800000, 0xC00000, 0x1000000, 0x1400000], False),
                 (23, "Start Loop", "0xF9FFFFFF",
                  ["1", "2", "3", "4"],

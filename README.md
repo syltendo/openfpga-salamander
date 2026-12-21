@@ -50,7 +50,7 @@ Under Alternatives:
 - Coinage, Coin Slot(s), Difficulty, Lives, Max Credit(s), Demo Sounds, Cabinet, Flip Screen and Service Mode — the arcade DIP switches. Life Force (Japan) has Coin A, Coin B and Bonus Life instead of Coinage and Max Credit(s).
 - The button layout is fixed per version, with no setting to change: 2 Buttons for Salamander (both versions), Life Force (US) and the Tecfri license version, and 3 Buttons for Life Force (Japan)'s Power-up.
 - **Fast Mode** — Off by default. On runs the main CPU at 1.75x to reduce slowdown; game speed and music stay stock.
-- **Start Stage** — 1 to 6 (default 1). A new game starts at the selected stage.
+- **Start Stage** — stages shown by name, 1 Bionic Germ to 6 Fortress Zone (default stage 1); Life Force (Japan) shows its own names, 1 Stomach Muscle Zone to 6 Brain Area. A new game starts at the selected stage.
 - **Start Loop** — 1 to 4 (default 1). A new game starts on the selected loop, with its higher difficulty.
 
 Start Stage and Start Loop are not saved: both reset to 1 every time you launch the core.
