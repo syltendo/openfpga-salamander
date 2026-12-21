@@ -249,8 +249,9 @@ def main(argv):
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
         "  at 1.75x to reduce slowdown; game speed and music stay stock\n"
         "* Start Stage (1-6) and Start Loop (1-4) in Core Settings:\n"
-        "  a new game starts at the selected stage and loop; both\n"
-        "  reset to 1 every time the core is launched\n"
+        "  a new game starts at the selected stage and loop. Start Stage\n"
+        "  and Start Loop are not saved: both reset to 1 every time you\n"
+        "  launch the core\n"
         "* Player 1 is (Vic Viper / Lord British) in Core Settings:\n"
         "  Lord British starts you on the player 2 side\n\n"
         "Version 0.1.2 (beta)\n")
