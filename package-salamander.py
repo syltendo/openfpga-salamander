@@ -42,8 +42,15 @@ def strip_button_layout(path):
     - Life Force (Japan) presets: the Fast Mode variable's
       mask also covers bit 20 and both its option values
       leave it 0 (see add_fast), so the bit is driven low
-      by a real persisted variable. No other variable's options set
-      bit 20, so nothing can raise it back.
+      by a real persisted variable. Player 1 is, Turbo
+      Shot+Missile and Service Mode also cover bit 20 with
+      the per-version value (0 Japan, 1 elsewhere), so the
+      layout is re-asserted by variables after Fast Mode in
+      menu order even if one write is dropped (Syl hardware
+      report 2026-12-21: Turbo On + X spent the power-up
+      meter, the signature of the 2-button layout reaching
+      Life Force (Japan), where Shot lands on the Power-up
+      bit).
     This frees one Core Settings slot in every entry."""
     d = json.loads(path.read_text())
     vs = [v for v in d["interact"]["variables"] if v.get("id") != 20]
@@ -127,7 +134,7 @@ def add_loop(path):
                   after_id=22, persist=False)
 
 
-def add_ship(path):
+def add_ship(path, japan=False):
     """Player 1 is variable (id 24) drives dipsw[27],
     ACTIVE-LOW: 1 = Vic Viper (stock, pad 1 is player 1),
     0 = Lord British (HDL swaps the pads whole -- joystick,
@@ -137,12 +144,14 @@ def add_ship(path):
     Active-low so an uncovered bit (PocketOS composes from
     all-ones) can never swap by accident. Persistent, default
     Vic Viper, placed right after Start Loop (id 23)."""
-    _add_list_var(path, 24, "Player 1 is", "0xF7FFFFFF",
-                  [("Vic Viper", 0x8000000), ("Lord British", 0)],
+    layout = 0 if japan else 0x100000
+    _add_list_var(path, 24, "Player 1 is", "0xF6FFFFFF",
+                  [("Vic Viper", 0x8000000 | layout),
+                   ("Lord British", layout)],
                   after_id=23)
 
 
-def add_turbo(path):
+def add_turbo(path, japan=False):
     """Turbo Shot+Missile variable (id 25) drives dipsw[28],
     ACTIVE-LOW: 1 = Off (stock steady fire), 0 = On (held
     Shot and/or Missile pulsed about 12 times a second;
@@ -151,9 +160,27 @@ def add_turbo(path):
     by accident. Persistent, default Off, placed right after
     Player 1 is (id 24). Syl chose a menu Off/On over the
     dedicated R button on 2026-12-21."""
-    _add_list_var(path, 25, "Turbo Shot+Missile", "0xEFFFFFFF",
-                  [("Off", 0x10000000), ("On", 0)],
+    layout = 0 if japan else 0x100000
+    _add_list_var(path, 25, "Turbo Shot+Missile", "0xEFEFFFFF",
+                  [("Off", 0x10000000 | layout), ("On", layout)],
                   after_id=24)
+
+
+def add_service_layout(path, japan=False):
+    """Make the last menu variable, Service Mode, also cover
+    the fixed layout bit dipsw[20] with the per-version value
+    (0 = 3-button Life Force (Japan), 1 = 2-button elsewhere).
+    Fast Mode, Player 1 is and Turbo Shot+Missile already do;
+    Service Mode is applied last in menu order, so the layout
+    is re-asserted even if an earlier write is dropped."""
+    layout = 0 if japan else 0x100000
+    d = json.loads(path.read_text())
+    for v in d["interact"]["variables"]:
+        if v.get("name") == "Service Mode":
+            v["mask"] = f"0x{int(v['mask'], 16) & ~0x100000:08X}"
+            for o in v.get("options", []):
+                o["value"] = f"0x{int(o['value'], 16) | layout:X}"
+    path.write_text(json.dumps(d, indent="\t") + "\n")
 
 
 def normalize_input(path, japan=False):
@@ -273,6 +300,7 @@ def main(argv):
     add_loop(core_interact)
     add_ship(core_interact)
     add_turbo(core_interact)
+    add_service_layout(core_interact)
     core_json = {"core": {
         "magic": "APF_VER_1",
         "metadata": {
@@ -309,7 +337,7 @@ def main(argv):
         "  Start on Start; Life Force (Japan) also has Power-up on Y\n"
         "* Turbo Shot+Missile in Core Settings (Off by default): On pulses\n"
         "  held Shot and Missile about 12 times a second. Power-up is\n"
-        "  never pulsed\n"
+        "  never pulsed, and firing with X never activates it\n"
         "* DIP switches in Core Settings (the game has no Free Play)\n"
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
         "  at 1.75x to reduce slowdown; game speed and music stay stock\n"
@@ -360,8 +388,10 @@ def main(argv):
         add_fast(pia / f"{sub}{name}.json", japan="Japan" in name)
         add_start_stage(pia / f"{sub}{name}.json")
         add_loop(pia / f"{sub}{name}.json")
-        add_ship(pia / f"{sub}{name}.json")
-        add_turbo(pia / f"{sub}{name}.json")
+        add_ship(pia / f"{sub}{name}.json", japan="Japan" in name)
+        add_turbo(pia / f"{sub}{name}.json", japan="Japan" in name)
+        add_service_layout(pia / f"{sub}{name}.json",
+                           japan="Japan" in name)
         mra = mra_dir / f"{src_name}.mra"
         if not mra.exists():
             mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
@@ -414,12 +444,19 @@ def main(argv):
         assert 20 not in ids, pia_path  # no Button Layout entry
         names = [v["name"] for v in vs]
         assert names == sorted(names, key=MENU_ORDER.index), pia_path
-        # Fixed layout bit 20: no option anywhere may set it;
-        # Japan presets drive it low via the Fast Mode mask,
-        # other entries leave it uncovered (= 1, 2-button).
+        # Fixed layout bit 20: Japan options never set it;
+        # elsewhere only Player 1 is / Turbo / Service Mode
+        # options set it (2-button re-assertion, see
+        # add_service_layout).
+        japan_entry = "Japan" in pia_path.name
         for v in vs:
             for o in v.get("options", []):
-                assert not int(o["value"], 16) & 0x100000, pia_path
+                if japan_entry:
+                    assert not int(o["value"], 16) & 0x100000, pia_path
+                elif v["name"] in ("Player 1 is", "Turbo Shot+Missile",
+                                   "Service Mode"):
+                    assert int(o["value"], 16) & 0x100000, pia_path
+                    assert not int(v["mask"], 16) & 0x100000, pia_path
         japan = "Japan" in pia_path.name
         for var_id, var_name, mask, opt_names, opt_values, persist in [
                 (21, "Fast Mode",
@@ -431,12 +468,14 @@ def main(argv):
                 (23, "Start Loop", "0xF9FFFFFF",
                  ["1", "2", "3", "4"],
                  [0, 0x2000000, 0x4000000, 0x6000000], False),
-                (24, "Player 1 is", "0xF7FFFFFF",
+                (24, "Player 1 is", "0xF6FFFFFF",
                  ["Vic Viper", "Lord British"],
-                 [0x8000000, 0], True),
-                (25, "Turbo Shot+Missile", "0xEFFFFFFF",
+                 [0x8000000 | (0 if japan else 0x100000),
+                  0 if japan else 0x100000], True),
+                (25, "Turbo Shot+Missile", "0xEFEFFFFF",
                  ["Off", "On"],
-                 [0x10000000, 0], True)]:
+                 [0x10000000 | (0 if japan else 0x100000),
+                  0 if japan else 0x100000], True)]:
             var = next(v for v in vs if v.get("id") == var_id)
             assert var["name"] == var_name and var["persist"] is persist
             assert var["defaultval"] == 0  # stock: Off / stage 1 / loop 1
