@@ -16,7 +16,7 @@ Beyond the original board, I added a few comfort options I personally missed:
 - **Start Stage** (1 to 6) and **Start Loop** (1 to 4) for practice. They are not saved: both reset to 1 every time you launch the core.
 - **Fast Mode** — Off by default. On reduces the slowdowns; it does not remove them completely, and the original timing stays the default.
 - **Player 1 is** — play solo as Vic Viper or Lord British.
-- **Turbo Shot+Missile** — optional autofire (about 12 shots a second) for Shot, Missile and the X combo. This one is in testing for the next release; it is not in the current v0.1.2 download yet.
+- **Turbo Shot+Missile** — optional autofire (about 12 shots a second) for Shot, Missile and the X combo. New in v0.1.3.
 
 ## Download
 
