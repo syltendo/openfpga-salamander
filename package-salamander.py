@@ -145,7 +145,7 @@ def add_ship(path, japan=False):
     all-ones) can never swap by accident. Persistent, default
     Vic Viper, placed right after Start Loop (id 23)."""
     layout = 0 if japan else 0x100000
-    _add_list_var(path, 24, "Player 1 is", "0xF6FFFFFF",
+    _add_list_var(path, 24, "Player 1 is", "0xF6EFFFFF",
                   [("Vic Viper", 0x8000000 | layout),
                    ("Lord British", layout)],
                   after_id=23)
@@ -468,7 +468,7 @@ def main(argv):
                 (23, "Start Loop", "0xF9FFFFFF",
                  ["1", "2", "3", "4"],
                  [0, 0x2000000, 0x4000000, 0x6000000], False),
-                (24, "Player 1 is", "0xF6FFFFFF",
+                (24, "Player 1 is", "0xF6EFFFFF",
                  ["Vic Viper", "Lord British"],
                  [0x8000000 | (0 if japan else 0x100000),
                   0 if japan else 0x100000], True),
