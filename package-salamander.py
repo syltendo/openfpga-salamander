@@ -142,6 +142,56 @@ def add_ship(path):
                   after_id=23)
 
 
+def add_turbo_shot_input(path, japan=False):
+    """Add the dedicated Turbo Shot button to an input.json.
+
+    Turbo Shot is joystick button 5 in the HDL (joystick[8],
+    JTFRAME_BUTTONS=5), defaulting to R (pad_trig_r). It keeps
+    input id 6, after the existing Coin (4) and Start (5), so
+    existing remaps keep their ids. The stage tree predates the
+    button, so packaging normalizes core input.json and every
+    preset: Shot/Missile/Shot+Missile everywhere, Power-up only
+    on Life Force (Japan), Turbo Shot everywhere, then Coin and
+    Start with their established ids and keys."""
+    d = json.loads(path.read_text())
+    mappings = [
+        {"id": 0, "name": "Shot", "key": "pad_btn_b"},
+        {"id": 1, "name": "Missile", "key": "pad_btn_a"},
+        {"id": 2, "name": "Shot+Missile", "key": "pad_btn_x"},
+    ]
+    if japan:
+        mappings.append({"id": 3, "name": "Power-up", "key": "pad_btn_y"})
+    mappings += [
+        {"id": 6, "name": "Turbo Shot", "key": "pad_trig_r"},
+        {"id": 4, "name": "Coin", "key": "pad_btn_select"},
+        {"id": 5, "name": "Start", "key": "pad_btn_start"},
+    ]
+    d["input"]["controllers"][0]["mappings"] = mappings
+    path.write_text(dump(d))
+
+
+def set_turbo_button_map(path):
+    """Write the five-button Pocket selector map into an instance.
+
+    The instance memory write at 0xfc000000 carries six nibbles,
+    one per core button; selectors 0-5 are physical A/B/X/Y/L/R
+    and F disables a button. Shot/Missile/Shot+Missile/Power-up
+    keep B/A/X/Y (1/0/2/3); Turbo Shot, the fifth button, gets
+    R (5): 0xFF3201 -> 0xF53201. Without this the fifth nibble
+    stays F and Turbo Shot is disabled in the shell no matter
+    what input.json says."""
+    d = json.loads(path.read_text())
+    writes = d["instance"]["memory_writes"]
+    for w in writes:
+        if int(w["address"], 16) == 0xFC000000:
+            assert int(w["data"], 16) in (0xFF3201, 0xF53201), (path, w)
+            w["data"] = "0xF53201"
+            break
+    else:
+        writes.append({"address": "0xfc000000", "data": "0xF53201"})
+    path.write_text(dump(d))
+
+
 MENU_ORDER = ["Coinage", "Coin A", "Coin B",
               "Coin Slot(s)", "Difficulty", "Fast Mode", "Start Stage", "Start Loop",
               "Player 1 is",
@@ -176,7 +226,7 @@ def main(argv):
         print(__doc__)
         return 2
     src, img, mra_dir = Path(args[0]), Path(args[1]), Path(args[2])
-    out = Path(args[3]) if len(args) > 3 else Path("salamander-pocket-v0.1.2-candidate.zip")
+    out = Path(args[3]) if len(args) > 3 else Path("salamander-pocket-v0.1.3-candidate.zip")
     stage = out.parent / (out.stem + "-stage")
     if stage.exists():
         shutil.rmtree(stage)
@@ -201,6 +251,10 @@ def main(argv):
         if _slot["name"] == "Arcade Game":
             _slot["name"] = "Game"
     _dj.write_text(dump(_d))
+    # Core input: add Turbo Shot on R (see add_turbo_shot_input).
+    # The core-level file lists Power-up too, as before; presets
+    # below omit it except on Life Force (Japan).
+    add_turbo_shot_input(core / "input.json", japan=True)
     # Core Settings: Fast Mode (id 21), Start Stage (id 22),
     # Start Loop (id 23), reordered by order_menu below. No
     # Button Layout entry anywhere (fixed per version, see
@@ -219,7 +273,7 @@ def main(argv):
             "description": "Salamander and Life Force for the Analogue Pocket — Konami GX587 arcade hardware (1986), a new jtframe core based on the GX400-Friends work. Beta.",
             "author": "syltendo",
             "url": "https://github.com/syltendo/openfpga-salamander",
-            "version": "0.1.2",
+            "version": "0.1.3",
             "date_release": "2026-12-21",
         },
         "framework": {
@@ -245,6 +299,8 @@ def main(argv):
         "  in Assets/salamander/syltendo.salamander, then place the .rom files in Assets/salamander/common\n"
         "* Shot on B, Missile on A, Shot+Missile on X, Coin on Select,\n"
         "  Start on Start; Life Force (Japan) also has Power-up on Y\n"
+        "* Turbo Shot on R: hold it to pulse Shot only, about 20 times\n"
+        "  a second. Missile and Power-up are never pulsed\n"
         "* DIP switches in Core Settings (the game has no Free Play)\n"
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
         "  at 1.75x to reduce slowdown; game speed and music stay stock\n"
@@ -254,7 +310,7 @@ def main(argv):
         "  launch the core\n"
         "* Player 1 is (Vic Viper / Lord British) in Core Settings:\n"
         "  Lord British starts you on the player 2 side\n\n"
-        "Version 0.1.2 (beta)\n")
+        "Version 0.1.3 (beta)\n")
 
     # Platform
     plat = stage / "Platforms"
@@ -289,6 +345,9 @@ def main(argv):
                         pin / f"{sub}{name}.json")
         shutil.copyfile(src / f"Presets/syltendo.salam3/Interact/salam3/syltendo.salam3/{src_name}.json",
                         pia / f"{sub}{name}.json")
+        add_turbo_shot_input(pin / f"{sub}{name}.json",
+                             japan="Japan" in name)
+        set_turbo_button_map(inst / f"{sub}{name}.json")
         add_fast(pia / f"{sub}{name}.json", japan="Japan" in name)
         add_start_stage(pia / f"{sub}{name}.json")
         add_loop(pia / f"{sub}{name}.json")
@@ -321,6 +380,10 @@ def main(argv):
         assert (inst / f"{sub}{name}.mra").exists(), f"MRA missing: {name}"
         assert (inst / f"{sub}{name}.json").exists(), f"instance missing: {name}"
         assert not (common / f"{name}.mra").exists(), f"MRA in common: {name}"
+        inst_d = json.loads((inst / f"{sub}{name}.json").read_text())
+        maps = [w["data"] for w in inst_d["instance"]["memory_writes"]
+                if int(w["address"], 16) == 0xFC000000]
+        assert maps == ["0xF53201"], (name, maps)
     if not with_roms:
         roms = [p for p in stage.rglob("*.rom")]
         assert not roms, f"release zip must ship no ROMs: {roms}"
@@ -363,6 +426,18 @@ def main(argv):
             assert [o["name"] for o in var["options"]] == opt_names
             assert [int(o["value"], 16) for o in var["options"]] == opt_values
         assert 25 not in ids, pia_path  # retired ids stay absent
+
+    for input_path, japan in [(core / "input.json", True)] + [
+            (pin / f"{'_alternatives/' if n in ALTERNATIVES else ''}{n}.json",
+             "Japan" in n) for n in VERSIONS + ALTERNATIVES]:
+        mappings = json.loads(input_path.read_text())[
+            "input"]["controllers"][0]["mappings"]
+        by_name = {m["name"]: m for m in mappings}
+        assert by_name["Turbo Shot"] == {
+            "id": 6, "name": "Turbo Shot", "key": "pad_trig_r"}, input_path
+        assert by_name["Coin"]["id"] == 4 and by_name["Start"]["id"] == 5
+        assert ("Power-up" in by_name) is japan, input_path
+        assert len(mappings) == (7 if japan else 6), input_path
 
     rbf = core / BITSTREAM
     print(f"bitstream {rbf.stat().st_size} B md5 {hashlib.md5(rbf.read_bytes()).hexdigest()}")
