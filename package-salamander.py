@@ -145,7 +145,7 @@ def add_ship(path):
 def add_turbo(path):
     """Turbo Shot+Missile variable (id 25) drives dipsw[28],
     ACTIVE-LOW: 1 = Off (stock steady fire), 0 = On (held
-    Shot and/or Missile pulsed about 20 times a second;
+    Shot and/or Missile pulsed about 12 times a second;
     Power-up never pulsed). Active-low so an uncovered bit
     (PocketOS composes from all-ones) can never enable turbo
     by accident. Persistent, default Off, placed right after
@@ -308,7 +308,7 @@ def main(argv):
         "* Shot on B, Missile on A, Shot+Missile on X, Coin on Select,\n"
         "  Start on Start; Life Force (Japan) also has Power-up on Y\n"
         "* Turbo Shot+Missile in Core Settings (Off by default): On pulses\n"
-        "  held Shot and Missile about 20 times a second. Power-up is\n"
+        "  held Shot and Missile about 12 times a second. Power-up is\n"
         "  never pulsed\n"
         "* DIP switches in Core Settings (the game has no Free Play)\n"
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
