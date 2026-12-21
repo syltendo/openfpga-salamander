@@ -183,6 +183,38 @@ def add_service_layout(path, japan=False):
     path.write_text(json.dumps(d, indent="\t") + "\n")
 
 
+def make_checkboxes(path):
+    """Demo Sounds / Flip Screen / Service Mode as checkboxes,
+    aligned on Gradius (Syl, 2026-12-21). The three DIP bits are
+    active-low: list "On" wrote 0 for the bit, "Off" wrote the
+    bit. A check variable writes `value` when checked and
+    `value_off` when unchecked, so checked = On, unchecked = Off,
+    with mask and both values carried over untouched -- Service
+    Mode keeps the fixed layout bit dipsw[20] in its mask and
+    values (see add_service_layout), per version. Defaults stay
+    stock: Demo Sounds checked (On), Flip Screen and Service
+    Mode unchecked (Off), all persistent. Saved settings migrate
+    by flipping val (list index 0=On -> check 1, 1=Off -> 0)."""
+    defaults = {"Demo Sounds": 1, "Flip Screen": 0, "Service Mode": 0}
+    d = json.loads(path.read_text())
+    for i, v in enumerate(d["interact"]["variables"]):
+        if v["name"] not in defaults:
+            continue
+        assert v["type"] == "list", (path, v)
+        opts = {o["name"]: int(o["value"], 16) for o in v["options"]}
+        assert set(opts) == {"On", "Off"}, (path, v)
+        assert v["defaultval"] == 1 - defaults[v["name"]], (path, v)
+        d["interact"]["variables"][i] = {
+            "name": v["name"], "id": v["id"], "type": "check",
+            "enabled": v.get("enabled", True),
+            "persist": v.get("persist", True),
+            "address": v["address"],
+            "defaultval": defaults[v["name"]],
+            "value": opts["On"], "value_off": opts["Off"],
+            "mask": v["mask"]}
+    path.write_text(json.dumps(d, indent="\t") + "\n")
+
+
 def normalize_input(path, japan=False):
     """Normalize an input.json to the stock buttons (no Turbo
     button: Turbo Shot+Missile is a Core Settings option).
@@ -301,6 +333,7 @@ def main(argv):
     add_ship(core_interact)
     add_turbo(core_interact)
     add_service_layout(core_interact)
+    make_checkboxes(core_interact)
     core_json = {"core": {
         "magic": "APF_VER_1",
         "metadata": {
@@ -392,6 +425,7 @@ def main(argv):
         add_turbo(pia / f"{sub}{name}.json", japan="Japan" in name)
         add_service_layout(pia / f"{sub}{name}.json",
                            japan="Japan" in name)
+        make_checkboxes(pia / f"{sub}{name}.json")
         mra = mra_dir / f"{src_name}.mra"
         if not mra.exists():
             mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
@@ -450,13 +484,32 @@ def main(argv):
         # add_service_layout).
         japan_entry = "Japan" in pia_path.name
         for v in vs:
-            for o in v.get("options", []):
+            values = [int(o["value"], 16) for o in v.get("options", [])]
+            if v["type"] == "check":
+                values = [v["value"], v["value_off"]]
+            for value in values:
                 if japan_entry:
-                    assert not int(o["value"], 16) & 0x100000, pia_path
+                    assert not value & 0x100000, pia_path
                 elif v["name"] in ("Player 1 is", "Turbo Shot+Missile",
                                    "Service Mode"):
-                    assert int(o["value"], 16) & 0x100000, pia_path
+                    assert value & 0x100000, pia_path
                     assert not int(v["mask"], 16) & 0x100000, pia_path
+        # Demo Sounds / Flip Screen / Service Mode are checkboxes
+        # (aligned on Gradius), persistent, stock defaults:
+        # Demo Sounds checked (On), Flip/Service unchecked (Off).
+        for var_name, checked, bit in [("Demo Sounds", 1, 0x8000),
+                                       ("Flip Screen", 0, 0x10000),
+                                       ("Service Mode", 0, 0x40000)]:
+            var = next(v for v in vs if v["name"] == var_name)
+            layout = 0x100000 if var_name == "Service Mode" else 0
+            if japan_entry:
+                layout = 0
+            assert var["type"] == "check" and var["persist"] is True
+            assert var["defaultval"] == checked, (pia_path, var)
+            assert var["value"] == layout, (pia_path, var)
+            assert var["value_off"] == bit | layout, (pia_path, var)
+            assert int(var["mask"], 16) == \
+                0xFFFFFFFF & ~(bit | layout), (pia_path, var)
         japan = "Japan" in pia_path.name
         for var_id, var_name, mask, opt_names, opt_values, persist in [
                 (21, "Fast Mode",
