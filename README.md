@@ -54,16 +54,18 @@ Under Alternatives:
 | Select | Coin |
 | Start | Start |
 
+
 ## Core settings
 
 - Coinage, Coin Slot(s), Difficulty, Lives, Max Credit(s), Demo Sounds, Cabinet, Flip Screen and Service Mode — the arcade DIP switches. Life Force (Japan) has Coin A, Coin B and Bonus Life instead of Coinage and Max Credit(s).
 - The button layout is fixed per version, with no setting to change: 2 Buttons for Salamander (both versions), Life Force (US) and the Tecfri license version, and 3 Buttons for Life Force (Japan)'s Power-up.
 - **Fast Mode** — Off by default. On runs the main CPU at 1.75x to reduce slowdown; game speed and music stay stock.
-- **Start Stage** — 1 to 6 (default 1). A new game starts at the selected stage.
+- **Start Stage** — stages shown by name, 1 Bionic Germ to 6 Fortress Zone (default stage 1); Life Force (Japan) shows its own names, 1 Stomach Muscle Zone to 6 Brain Area. A new game starts at the selected stage.
 - **Start Loop** — 1 to 4 (default 1). A new game starts on the selected loop, with its higher difficulty.
 
 Start Stage and Start Loop are not saved: both reset to 1 every time you launch the core.
 - **Player 1 is** — Vic Viper (default) or Lord British. Lord British starts you on the player 2 side: red ship, right-side score and credits, and on Life Force (Japan) its own power-up bar order. In two-player docked play the two pads simply exchange ships.
+- **Turbo Shot+Missile** — Off by default. On pulses held Shot and Missile about 12 times a second; Power-up is never pulsed, and firing with X never activates it — but pressing Y while holding X still does.
 
 Settings are per version, not global: if you want Fast Mode on Salamander and on Life Force, turn it on in each one. One thing to know: the original game has no Free Play setting, so coins it is. Changing a setting restarts the game, like flipping a DIP switch on the real board — Start Stage and Start Loop then apply at the next coin/start.
 

@@ -42,8 +42,15 @@ def strip_button_layout(path):
     - Life Force (Japan) presets: the Fast Mode variable's
       mask also covers bit 20 and both its option values
       leave it 0 (see add_fast), so the bit is driven low
-      by a real persisted variable. No other variable's options set
-      bit 20, so nothing can raise it back.
+      by a real persisted variable. Player 1 is, Turbo
+      Shot+Missile and Service Mode also cover bit 20 with
+      the per-version value (0 Japan, 1 elsewhere), so the
+      layout is re-asserted by variables after Fast Mode in
+      menu order even if one write is dropped (Syl hardware
+      report 2026-12-21: Turbo On + X spent the power-up
+      meter, the signature of the 2-button layout reaching
+      Life Force (Japan), where Shot lands on the Power-up
+      bit).
     This frees one Core Settings slot in every entry."""
     d = json.loads(path.read_text())
     vs = [v for v in d["interact"]["variables"] if v.get("id") != 20]
@@ -101,7 +108,18 @@ def add_fast(path, japan=False):
                   [("Off", 0), ("On", 0x200000)], after_id=20)
 
 
-def add_start_stage(path):
+STAGE_NAMES = ["1 Bionic Germ", "2 Meteorite Space",
+               "3 Burning Chaos", "4 Volcano Area",
+               "5 Asteroid Hell", "6 Fortress Zone"]
+# Life Force (Japan) renamed the stages after the body it is set
+# inside; longest label is exactly APF's 23-char option limit.
+STAGE_NAMES_JAPAN = ["1 Stomach Muscle Zone", "2 Kidney Zone",
+                     "3 Stomach Inner Chamber", "4 Liver Zone",
+                     "5 Lung Zone", "6 Brain Area"]
+assert all(len(n) <= 23 for n in STAGE_NAMES + STAGE_NAMES_JAPAN)
+
+
+def add_start_stage(path, japan=False):
     """Start Stage variable (id 22) drives dipsw[24:22],
     ACTIVE-HIGH: 0 = stage 1 .. 5 = stage 6 (see the
     substitution in jtsala_main). Active-high so every existing
@@ -109,8 +127,9 @@ def add_start_stage(path):
     (Syl, 2026-12-21): every launch starts back at stage 1.
     Placed right after Fast Mode (id 21) in the core
     interact.json and every preset, before Default (id 1015)."""
+    names = STAGE_NAMES_JAPAN if japan else STAGE_NAMES
     _add_list_var(path, 22, "Start Stage", "0xFE3FFFFF",
-                  [(str(stage), (stage - 1) << 22) for stage in range(1, 7)],
+                  [(name, stage << 22) for stage, name in enumerate(names)],
                   after_id=21, persist=False)
 
 
@@ -127,7 +146,7 @@ def add_loop(path):
                   after_id=22, persist=False)
 
 
-def add_ship(path):
+def add_ship(path, japan=False):
     """Player 1 is variable (id 24) drives dipsw[27],
     ACTIVE-LOW: 1 = Vic Viper (stock, pad 1 is player 1),
     0 = Lord British (HDL swaps the pads whole -- joystick,
@@ -137,14 +156,123 @@ def add_ship(path):
     Active-low so an uncovered bit (PocketOS composes from
     all-ones) can never swap by accident. Persistent, default
     Vic Viper, placed right after Start Loop (id 23)."""
-    _add_list_var(path, 24, "Player 1 is", "0xF7FFFFFF",
-                  [("Vic Viper", 0x8000000), ("Lord British", 0)],
+    layout = 0 if japan else 0x100000
+    _add_list_var(path, 24, "Player 1 is", "0xF6EFFFFF",
+                  [("Vic Viper", 0x8000000 | layout),
+                   ("Lord British", layout)],
                   after_id=23)
+
+
+def add_turbo(path, japan=False):
+    """Turbo Shot+Missile variable (id 25) drives dipsw[28],
+    ACTIVE-LOW: 1 = Off (stock steady fire), 0 = On (held
+    Shot and/or Missile pulsed about 12 times a second;
+    Power-up never pulsed). Active-low so an uncovered bit
+    (PocketOS composes from all-ones) can never enable turbo
+    by accident. Persistent, default Off, placed right after
+    Player 1 is (id 24). Syl chose a menu Off/On over the
+    dedicated R button on 2026-12-21."""
+    layout = 0 if japan else 0x100000
+    _add_list_var(path, 25, "Turbo Shot+Missile", "0xEFEFFFFF",
+                  [("Off", 0x10000000 | layout), ("On", layout)],
+                  after_id=24)
+
+
+def add_service_layout(path, japan=False):
+    """Make the last menu variable, Service Mode, also cover
+    the fixed layout bit dipsw[20] with the per-version value
+    (0 = 3-button Life Force (Japan), 1 = 2-button elsewhere).
+    Fast Mode, Player 1 is and Turbo Shot+Missile already do;
+    Service Mode is applied last in menu order, so the layout
+    is re-asserted even if an earlier write is dropped."""
+    layout = 0 if japan else 0x100000
+    d = json.loads(path.read_text())
+    for v in d["interact"]["variables"]:
+        if v.get("name") == "Service Mode":
+            v["mask"] = f"0x{int(v['mask'], 16) & ~0x100000:08X}"
+            for o in v.get("options", []):
+                o["value"] = f"0x{int(o['value'], 16) | layout:X}"
+    path.write_text(json.dumps(d, indent="\t") + "\n")
+
+
+def make_checkboxes(path):
+    """Demo Sounds / Flip Screen / Service Mode as checkboxes,
+    aligned on Gradius (Syl, 2026-12-21). The three DIP bits are
+    active-low: list "On" wrote 0 for the bit, "Off" wrote the
+    bit. A check variable writes `value` when checked and
+    `value_off` when unchecked, so checked = On, unchecked = Off,
+    with mask and both values carried over untouched -- Service
+    Mode keeps the fixed layout bit dipsw[20] in its mask and
+    values (see add_service_layout), per version. Defaults stay
+    stock: Demo Sounds checked (On), Flip Screen and Service
+    Mode unchecked (Off), all persistent. Saved settings migrate
+    by flipping val (list index 0=On -> check 1, 1=Off -> 0)."""
+    defaults = {"Demo Sounds": 1, "Flip Screen": 0, "Service Mode": 0}
+    d = json.loads(path.read_text())
+    for i, v in enumerate(d["interact"]["variables"]):
+        if v["name"] not in defaults:
+            continue
+        assert v["type"] == "list", (path, v)
+        opts = {o["name"]: int(o["value"], 16) for o in v["options"]}
+        assert set(opts) == {"On", "Off"}, (path, v)
+        assert v["defaultval"] == 1 - defaults[v["name"]], (path, v)
+        d["interact"]["variables"][i] = {
+            "name": v["name"], "id": v["id"], "type": "check",
+            "enabled": v.get("enabled", True),
+            "persist": v.get("persist", True),
+            "address": v["address"],
+            "defaultval": defaults[v["name"]],
+            "value": opts["On"], "value_off": opts["Off"],
+            "mask": v["mask"]}
+    path.write_text(json.dumps(d, indent="\t") + "\n")
+
+
+def normalize_input(path, japan=False):
+    """Normalize an input.json to the stock buttons (no Turbo
+    button: Turbo Shot+Missile is a Core Settings option).
+    Shot/Missile/Shot+Missile everywhere, Power-up only on
+    Life Force (Japan), then Coin (id 4) and Start (id 5)
+    with their established ids and keys."""
+    d = json.loads(path.read_text())
+    mappings = [
+        {"id": 0, "name": "Shot", "key": "pad_btn_b"},
+        {"id": 1, "name": "Missile", "key": "pad_btn_a"},
+        {"id": 2, "name": "Shot+Missile", "key": "pad_btn_x"},
+    ]
+    if japan:
+        mappings.append({"id": 3, "name": "Power-up", "key": "pad_btn_y"})
+    mappings += [
+        {"id": 4, "name": "Coin", "key": "pad_btn_select"},
+        {"id": 5, "name": "Start", "key": "pad_btn_start"},
+    ]
+    d["input"]["controllers"][0]["mappings"] = mappings
+    path.write_text(dump(d))
+
+
+def set_button_map(path):
+    """Write the four-button Pocket selector map into an instance.
+
+    The instance memory write at 0xfc000000 carries six nibbles,
+    one per core button; selectors 0-5 are physical A/B/X/Y/L/R
+    and F disables a button. Shot/Missile/Shot+Missile/Power-up
+    keep B/A/X/Y (1/0/2/3); the fifth/sixth nibbles stay F
+    (Turbo Shot+Missile is a menu option, not a button):
+    0xFF3201."""
+    d = json.loads(path.read_text())
+    writes = d["instance"]["memory_writes"]
+    for w in writes:
+        if int(w["address"], 16) == 0xFC000000:
+            assert int(w["data"], 16) in (0xFF3201, 0xF53201), (path, w)
+            w["data"] = "0xFF3201"
+            break
+    else:
+        writes.append({"address": "0xfc000000", "data": "0xFF3201"})
+    path.write_text(dump(d))
 
 
 MENU_ORDER = ["Coinage", "Coin A", "Coin B",
               "Coin Slot(s)", "Difficulty", "Fast Mode", "Start Stage", "Start Loop",
-              "Player 1 is",
+              "Player 1 is", "Turbo Shot+Missile",
               "Lives", "Max Credit(s)", "Bonus Life", "Demo Sounds",
               "Cabinet", "Flip Screen",
               "Service Mode"]
@@ -154,7 +282,7 @@ def order_menu(path):
     Controls and Load Game entries PocketOS puts first. Also drop
     the grey jtframe Default word (id 1015): every useful bit is
     covered by a real variable, and the uncovered bits (unused
-    IN0[6] and bits 28-31, which the HDL ignores) must stay 1,
+    IN0[6] and bits 29-31, which the HDL ignores) must stay 1,
     which is exactly what PocketOS composes for an uncovered bit.
     Life Force (Japan) substitutes Coin A / Coin B / Bonus Life
     for Coinage / Max Credit(s) in the same slots."""
@@ -176,7 +304,7 @@ def main(argv):
         print(__doc__)
         return 2
     src, img, mra_dir = Path(args[0]), Path(args[1]), Path(args[2])
-    out = Path(args[3]) if len(args) > 3 else Path("salamander-pocket-v0.1.2-candidate.zip")
+    out = Path(args[3]) if len(args) > 3 else Path("salamander-pocket-v0.1.3-candidate.zip")
     stage = out.parent / (out.stem + "-stage")
     if stage.exists():
         shutil.rmtree(stage)
@@ -201,6 +329,10 @@ def main(argv):
         if _slot["name"] == "Arcade Game":
             _slot["name"] = "Game"
     _dj.write_text(dump(_d))
+    # Core input: stock buttons only (Turbo Shot+Missile is a
+    # menu option). The core-level file lists Power-up too, as
+    # before; presets below omit it except on Life Force (Japan).
+    normalize_input(core / "input.json", japan=True)
     # Core Settings: Fast Mode (id 21), Start Stage (id 22),
     # Start Loop (id 23), reordered by order_menu below. No
     # Button Layout entry anywhere (fixed per version, see
@@ -211,6 +343,9 @@ def main(argv):
     add_start_stage(core_interact)
     add_loop(core_interact)
     add_ship(core_interact)
+    add_turbo(core_interact)
+    add_service_layout(core_interact)
+    make_checkboxes(core_interact)
     core_json = {"core": {
         "magic": "APF_VER_1",
         "metadata": {
@@ -219,7 +354,7 @@ def main(argv):
             "description": "Salamander and Life Force for the Analogue Pocket — Konami GX587 arcade hardware (1986), a new jtframe core based on the GX400-Friends work. Beta.",
             "author": "syltendo",
             "url": "https://github.com/syltendo/openfpga-salamander",
-            "version": "0.1.2",
+            "version": "0.1.3",
             "date_release": "2026-12-21",
         },
         "framework": {
@@ -245,16 +380,22 @@ def main(argv):
         "  in Assets/salamander/syltendo.salamander, then place the .rom files in Assets/salamander/common\n"
         "* Shot on B, Missile on A, Shot+Missile on X, Coin on Select,\n"
         "  Start on Start; Life Force (Japan) also has Power-up on Y\n"
+        "* Turbo Shot+Missile in Core Settings (Off by default): On pulses\n"
+        "  held Shot and Missile about 12 times a second. Power-up is\n"
+        "  never pulsed, and firing with X never activates it, but\n"
+        "  pressing Y while holding X still does\n"
         "* DIP switches in Core Settings (the game has no Free Play)\n"
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
         "  at 1.75x to reduce slowdown; game speed and music stay stock\n"
-        "* Start Stage (1-6) and Start Loop (1-4) in Core Settings:\n"
-        "  a new game starts at the selected stage and loop. Start Stage\n"
+        "* Start Stage (stages shown by name) and Start Loop (1-4)\n"
+        "  in Core Settings: a new game starts at the selected stage\n"
+        "  and loop. Life Force (Japan) shows its own stage names.\n"
+        "  Start Stage\n"
         "  and Start Loop are not saved: both reset to 1 every time you\n"
         "  launch the core\n"
         "* Player 1 is (Vic Viper / Lord British) in Core Settings:\n"
         "  Lord British starts you on the player 2 side\n\n"
-        "Version 0.1.2 (beta)\n")
+        "Version 0.1.3 (beta)\n")
 
     # Platform
     plat = stage / "Platforms"
@@ -289,10 +430,17 @@ def main(argv):
                         pin / f"{sub}{name}.json")
         shutil.copyfile(src / f"Presets/syltendo.salam3/Interact/salam3/syltendo.salam3/{src_name}.json",
                         pia / f"{sub}{name}.json")
+        normalize_input(pin / f"{sub}{name}.json",
+                             japan="Japan" in name)
+        set_button_map(inst / f"{sub}{name}.json")
         add_fast(pia / f"{sub}{name}.json", japan="Japan" in name)
-        add_start_stage(pia / f"{sub}{name}.json")
+        add_start_stage(pia / f"{sub}{name}.json", japan="Japan" in name)
         add_loop(pia / f"{sub}{name}.json")
-        add_ship(pia / f"{sub}{name}.json")
+        add_ship(pia / f"{sub}{name}.json", japan="Japan" in name)
+        add_turbo(pia / f"{sub}{name}.json", japan="Japan" in name)
+        add_service_layout(pia / f"{sub}{name}.json",
+                           japan="Japan" in name)
+        make_checkboxes(pia / f"{sub}{name}.json")
         mra = mra_dir / f"{src_name}.mra"
         if not mra.exists():
             mra = mra_dir / "_alternatives/_Salamander" / f"{src_name}.mra"
@@ -301,26 +449,43 @@ def main(argv):
         # updaters use common/ for auto ROM building, and the
         # assembled .rom files belong there instead. Release zips
         # ship no ROMs (Syl's ruling; MRAs suffice).
+        # Turbo Shot+Missile is a menu option, not a button:
+        # strip it from the MRA button list if the source MRA
+        # still carries the retired R button.
         (inst / f"{sub}{name}.mra").write_text(
-            mra.read_text().replace("Lifeforce", "Life Force"))
+            mra.read_text().replace("Lifeforce", "Life Force")
+            .replace(",Turbo Shot+Missile", "")
+            .replace(",R,Start,Select", ",Start,Select")
+            .replace('count="5"', 'count="4"'))
 
     # Menu order + no grey Default entry, core and every preset.
     for _p in [core_interact] + sorted(pia.rglob("*.json")):
         order_menu(_p)
 
+    # Minify interact JSONs: PocketOS rejected/ignored the
+    # tab-indented Life Force (Japan) preset (7766 bytes, generic
+    # menu fallback, 2026-12-21); minified it is 4877 bytes.
+    for _p in [core_interact] + sorted(pia.rglob("*.json")):
+        _d = json.loads(_p.read_text())
+        _p.write_text(json.dumps(_d, separators=(",", ":")) + "\n")
+
     # Package assertions (release rules, Syl 2026-12-18): five MRAs
     # beside their instance JSONs, none in common/, zero .rom in a
     # release zip, syltendo signature icon, Fast Mode/Start
-    # Stage/Start Loop/Player 1 is (ids 21-24) in Syl menu order, no Default
+    # Stage/Start Loop/Player 1 is/Turbo Shot+Missile (ids 21-25) in Syl menu order, no Default
     # and no Button Layout entry (id 20, fixed per version)
     # in core + all five presets, with stock defaults (Fast Mode Off,
-    # stage 1, loop 1, Vic Viper) and preset Default words keeping
+    # stage 1, loop 1, Vic Viper, Turbo Off) and preset Default words keeping
     # bits 22-26 clear so they still mean stage 1 / loop 1.
     for name in VERSIONS + ALTERNATIVES:
         sub = "_alternatives/" if name in ALTERNATIVES else ""
         assert (inst / f"{sub}{name}.mra").exists(), f"MRA missing: {name}"
         assert (inst / f"{sub}{name}.json").exists(), f"instance missing: {name}"
         assert not (common / f"{name}.mra").exists(), f"MRA in common: {name}"
+        inst_d = json.loads((inst / f"{sub}{name}.json").read_text())
+        maps = [w["data"] for w in inst_d["instance"]["memory_writes"]
+                if int(w["address"], 16) == 0xFC000000]
+        assert maps == ["0xFF3201"], (name, maps)
     if not with_roms:
         roms = [p for p in stage.rglob("*.rom")]
         assert not roms, f"release zip must ship no ROMs: {roms}"
@@ -335,26 +500,60 @@ def main(argv):
         assert 20 not in ids, pia_path  # no Button Layout entry
         names = [v["name"] for v in vs]
         assert names == sorted(names, key=MENU_ORDER.index), pia_path
-        # Fixed layout bit 20: no option anywhere may set it;
-        # Japan presets drive it low via the Fast Mode mask,
-        # other entries leave it uncovered (= 1, 2-button).
+        # Fixed layout bit 20: Japan options never set it;
+        # elsewhere only Player 1 is / Turbo / Service Mode
+        # options set it (2-button re-assertion, see
+        # add_service_layout).
+        japan_entry = "Japan" in pia_path.name
         for v in vs:
-            for o in v.get("options", []):
-                assert not int(o["value"], 16) & 0x100000, pia_path
+            values = [int(o["value"], 16) for o in v.get("options", [])]
+            if v["type"] == "check":
+                values = [v["value"], v["value_off"]]
+            for value in values:
+                if japan_entry:
+                    assert not value & 0x100000, pia_path
+                elif v["name"] in ("Player 1 is", "Turbo Shot+Missile",
+                                   "Service Mode"):
+                    assert value & 0x100000, pia_path
+                    assert not int(v["mask"], 16) & 0x100000, pia_path
+        # Demo Sounds / Flip Screen / Service Mode are checkboxes
+        # (aligned on Gradius), persistent, stock defaults:
+        # Demo Sounds checked (On), Flip/Service unchecked (Off).
+        for var_name, checked, bit in [("Demo Sounds", 1, 0x8000),
+                                       ("Flip Screen", 0, 0x10000),
+                                       ("Service Mode", 0, 0x40000)]:
+            var = next(v for v in vs if v["name"] == var_name)
+            layout = 0x100000 if var_name == "Service Mode" else 0
+            if japan_entry:
+                layout = 0
+            assert var["type"] == "check" and var["persist"] is True
+            assert var["defaultval"] == checked, (pia_path, var)
+            assert var["value"] == layout, (pia_path, var)
+            assert var["value_off"] == bit | layout, (pia_path, var)
+            # Service Mode mask also clears layout bit20 on Japan
+            # (value 0 drives 3-button); elsewhere layout=bit20.
+            mask_bits = bit | (0x100000 if var_name == "Service Mode" else 0)
+            assert int(var["mask"], 16) == \
+                0xFFFFFFFF & ~mask_bits, (pia_path, var)
         japan = "Japan" in pia_path.name
         for var_id, var_name, mask, opt_names, opt_values, persist in [
                 (21, "Fast Mode",
                  "0xFFCFFFFF" if japan else "0xFFDFFFFF",
                  ["Off", "On"], [0, 0x200000], True),
                 (22, "Start Stage", "0xFE3FFFFF",
-                 ["1", "2", "3", "4", "5", "6"],
+                 STAGE_NAMES_JAPAN if japan else STAGE_NAMES,
                  [0, 0x400000, 0x800000, 0xC00000, 0x1000000, 0x1400000], False),
                 (23, "Start Loop", "0xF9FFFFFF",
                  ["1", "2", "3", "4"],
                  [0, 0x2000000, 0x4000000, 0x6000000], False),
-                (24, "Player 1 is", "0xF7FFFFFF",
+                (24, "Player 1 is", "0xF6EFFFFF",
                  ["Vic Viper", "Lord British"],
-                 [0x8000000, 0], True)]:
+                 [0x8000000 | (0 if japan else 0x100000),
+                  0 if japan else 0x100000], True),
+                (25, "Turbo Shot+Missile", "0xEFEFFFFF",
+                 ["Off", "On"],
+                 [0x10000000 | (0 if japan else 0x100000),
+                  0 if japan else 0x100000], True)]:
             var = next(v for v in vs if v.get("id") == var_id)
             assert var["name"] == var_name and var["persist"] is persist
             assert var["defaultval"] == 0  # stock: Off / stage 1 / loop 1
@@ -362,7 +561,17 @@ def main(argv):
             assert int(var["address"], 16) == 0xFA000000
             assert [o["name"] for o in var["options"]] == opt_names
             assert [int(o["value"], 16) for o in var["options"]] == opt_values
-        assert 25 not in ids, pia_path  # retired ids stay absent
+
+    for input_path, japan in [(core / "input.json", True)] + [
+            (pin / f"{'_alternatives/' if n in ALTERNATIVES else ''}{n}.json",
+             "Japan" in n) for n in VERSIONS + ALTERNATIVES]:
+        mappings = json.loads(input_path.read_text())[
+            "input"]["controllers"][0]["mappings"]
+        by_name = {m["name"]: m for m in mappings}
+        assert "Turbo Shot+Missile" not in by_name, input_path
+        assert by_name["Coin"]["id"] == 4 and by_name["Start"]["id"] == 5
+        assert ("Power-up" in by_name) is japan, input_path
+        assert len(mappings) == (6 if japan else 5), input_path
 
     rbf = core / BITSTREAM
     print(f"bitstream {rbf.stat().st_size} B md5 {hashlib.md5(rbf.read_bytes()).hexdigest()}")
