@@ -51,8 +51,8 @@ def strip_button_layout(path):
     path.write_text(json.dumps(d, indent="\t") + "\n")
 
 
-def _add_list_var(path, var_id, name, mask, options, after_id, defaultval=0):
-    """Insert/replace a persisted list variable driving dipsw bits
+def _add_list_var(path, var_id, name, mask, options, after_id, defaultval=0, persist=True):
+    """Insert/replace a list variable driving dipsw bits
     at 0xFA000000, right after the variable with id `after_id`
     (before Default id 1015 when the anchor is missing).
     Formatting mirrors the anchor variable already in the file
@@ -66,7 +66,7 @@ def _add_list_var(path, var_id, name, mask, options, after_id, defaultval=0):
     padded = bool(sample and sample.get("options")
                   and len(sample["options"][0]["value"]) > 8)
     var = {"name": name, "id": var_id, "type": "list", "enabled": True,
-           "persist": True,
+           "persist": persist,
            "address": sample["address"] if sample else "0xFA000000",
            "defaultval": defaultval, "mask": mask,
            "options": [{"name": opt_name,
@@ -105,24 +105,26 @@ def add_start_stage(path):
     """Start Stage variable (id 22) drives dipsw[24:22],
     ACTIVE-HIGH: 0 = stage 1 .. 5 = stage 6 (see the
     substitution in jtsala_main). Active-high so every existing
-    default word already means stage 1. Persistent, default
-    stage 1, placed right after Fast Mode (id 21) in the core
+    default word already means stage 1. Non-persistent
+    (Syl, 2026-12-21): every launch starts back at stage 1.
+    Placed right after Fast Mode (id 21) in the core
     interact.json and every preset, before Default (id 1015)."""
     _add_list_var(path, 22, "Start Stage", "0xFE3FFFFF",
                   [(str(stage), (stage - 1) << 22) for stage in range(1, 7)],
-                  after_id=21)
+                  after_id=21, persist=False)
 
 
 def add_loop(path):
     """Start Loop variable (id 23) drives dipsw[26:25],
     ACTIVE-HIGH: 0 = loop 1 .. 3 = loop 4 (see the substitution
     in jtsala_main). Active-high so every existing default word
-    already means loop 1. Persistent, default loop 1, placed
-    right after Start Stage (id 22) in the core interact.json
+    already means loop 1. Non-persistent (Syl, 2026-12-21):
+    every launch starts back at loop 1. Placed right after
+    Start Stage (id 22) in the core interact.json
     and every preset, before Default (id 1015)."""
     _add_list_var(path, 23, "Start Loop", "0xF9FFFFFF",
                   [(str(loop), (loop - 1) << 25) for loop in range(1, 5)],
-                  after_id=22)
+                  after_id=22, persist=False)
 
 
 def add_ship(path):
@@ -174,7 +176,7 @@ def main(argv):
         print(__doc__)
         return 2
     src, img, mra_dir = Path(args[0]), Path(args[1]), Path(args[2])
-    out = Path(args[3]) if len(args) > 3 else Path("salamander-pocket-v0.1.1-release.zip")
+    out = Path(args[3]) if len(args) > 3 else Path("salamander-pocket-v0.1.2-candidate.zip")
     stage = out.parent / (out.stem + "-stage")
     if stage.exists():
         shutil.rmtree(stage)
@@ -217,8 +219,8 @@ def main(argv):
             "description": "Salamander and Life Force for the Analogue Pocket — Konami GX587 arcade hardware (1986), a new jtframe core based on the GX400-Friends work. Beta.",
             "author": "syltendo",
             "url": "https://github.com/syltendo/openfpga-salamander",
-            "version": "0.1.1",
-            "date_release": "2026-12-20",
+            "version": "0.1.2",
+            "date_release": "2026-12-21",
         },
         "framework": {
             "target_product": "Analogue Pocket",
@@ -247,10 +249,11 @@ def main(argv):
         "* Fast Mode in Core Settings (Off by default): On runs the main CPU\n"
         "  at 1.75x to reduce slowdown; game speed and music stay stock\n"
         "* Start Stage (1-6) and Start Loop (1-4) in Core Settings:\n"
-        "  a new game starts at the selected stage and loop\n"
+        "  a new game starts at the selected stage and loop; both\n"
+        "  reset to 1 every time the core is launched\n"
         "* Player 1 is (Vic Viper / Lord British) in Core Settings:\n"
         "  Lord British starts you on the player 2 side\n\n"
-        "Version 0.1.1 (beta)\n")
+        "Version 0.1.2 (beta)\n")
 
     # Platform
     plat = stage / "Platforms"
@@ -338,21 +341,21 @@ def main(argv):
             for o in v.get("options", []):
                 assert not int(o["value"], 16) & 0x100000, pia_path
         japan = "Japan" in pia_path.name
-        for var_id, var_name, mask, opt_names, opt_values in [
+        for var_id, var_name, mask, opt_names, opt_values, persist in [
                 (21, "Fast Mode",
                  "0xFFCFFFFF" if japan else "0xFFDFFFFF",
-                 ["Off", "On"], [0, 0x200000]),
+                 ["Off", "On"], [0, 0x200000], True),
                 (22, "Start Stage", "0xFE3FFFFF",
                  ["1", "2", "3", "4", "5", "6"],
-                 [0, 0x400000, 0x800000, 0xC00000, 0x1000000, 0x1400000]),
+                 [0, 0x400000, 0x800000, 0xC00000, 0x1000000, 0x1400000], False),
                 (23, "Start Loop", "0xF9FFFFFF",
                  ["1", "2", "3", "4"],
-                 [0, 0x2000000, 0x4000000, 0x6000000]),
+                 [0, 0x2000000, 0x4000000, 0x6000000], False),
                 (24, "Player 1 is", "0xF7FFFFFF",
                  ["Vic Viper", "Lord British"],
-                 [0x8000000, 0])]:
+                 [0x8000000, 0], True)]:
             var = next(v for v in vs if v.get("id") == var_id)
-            assert var["name"] == var_name and var["persist"] is True
+            assert var["name"] == var_name and var["persist"] is persist
             assert var["defaultval"] == 0  # stock: Off / stage 1 / loop 1
             assert var["mask"] == mask
             assert int(var["address"], 16) == 0xFA000000
