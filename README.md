@@ -17,6 +17,8 @@ Beyond the original board, I added a few comfort options I personally missed:
 - **Fast Mode** — Off by default. On reduces the slowdowns; it does not remove them completely, and the original timing stays the default.
 - **Player 1 is** — play solo as Vic Viper or Lord British.
 - **Turbo Shot+Missile** — optional autofire (about 12 shots a second) for Shot, Missile and the X combo. New in v0.1.3.
+- **Pause** on R, in every version: the image freezes, the sound stops, R again resumes.
+- **Konami Code** on Life Force (Japan) only: Up Up Down Down Left Right Left Right Shot Missile, once per life, for Missile + 2 Options + Force Field. It can be entered while paused; the equipment is granted on resume. There is a Konami Code setting to turn it off.
 
 ## Download
 
@@ -51,6 +53,7 @@ Under Alternatives:
 | A | Missile |
 | X | Shot + Missile |
 | Y | Power-up (Life Force Japan only) |
+| R | Pause |
 | Select | Coin |
 | Start | Start |
 
