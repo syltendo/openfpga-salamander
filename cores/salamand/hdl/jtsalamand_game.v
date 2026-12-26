@@ -83,7 +83,7 @@ assign st_dout = status_data;
 // Diagnostic forcing removed 2026-12-17: the fault was downstream in
 // jtsala_main's cpu_din mux (active-high read strobes in a case(1'b0)
 // mux), not in the PocketOS DIP write path.
-wire [31:0] dipsw_eff = dipsw == 32'hffff_ffff ? 32'h1817_42ff : dipsw;
+wire [31:0] dipsw_eff = dipsw == 32'hffff_ffff ? 32'h5817_42ff : dipsw;
 // Fast setting (Core Settings, interact id 21): spare DIP bit 21,
 // ACTIVE-HIGH -- 1 = On (CPU at 1.75x, see jtsala_gx400_cen),
 // 0 = Off (stock timing). Active-high so every existing default
@@ -111,9 +111,12 @@ wire  [1:0] start_loop  = dipsw_eff[26:25]; // 0 = loop 1 .. 3 = loop 4
 // word from all-ones -- can never swap by accident; the
 // pre-write default word above carries bit 27 = 1 for the same
 // reason, and bit 28 = 1 so Turbo (below) is Off pre-write.
-// Bits [31:29] remain unused.
+// dipsw[30]=Konami Code (Life Force (Japan) preset only),
+// ACTIVE-LOW: 1=Off, 0=On, so an uncovered bit (every other
+// version's preset, pre-write default above) means Off.
+// Bit 29 and 31 remain unused.
 wire        ship_swap   = ~dipsw_eff[27];
-reg  [31:0] dipsw_prev = 32'h1817_42ff;
+reg  [31:0] dipsw_prev = 32'h5817_42ff;
 // Start Stage/Loop bits are excluded from dip_changed: the
 // selection is only read at the next game start, so it must not
 // add a warm-reset stretch of its own. Note the Pocket shell
@@ -209,6 +212,53 @@ jtsala_gx400_cen u_cen(
 
 wire [7:0] in0, in1, in2;
 wire       btn3    = ~dipsw_eff[20]; // DIPSW3[4]: 0 = 3-button layout (Life Force JP)
+
+// Button pause on R (button 5, JTFRAME_BUTTONS=5), every version,
+// either pad: same IRQ-gate freeze as the Pocket menu pause but
+// the frozen image stays visible (no black gate), sound clocks
+// gated and outputs muted, second press resumes. Only toggles in
+// game with the Pocket menu closed; opening the menu while
+// button-paused stacks both pauses, closing it returns to the
+// button pause; game over clears it. in_game comes from main
+// (the $80047 flag writes).
+wire        in_game;
+wire        pause_btn = ~joystick1[8] | ~joystick2[8];
+reg         pause_btn_d;
+reg         paused_r;
+always @(posedge clk) begin
+    if( rst_int ) begin
+        pause_btn_d <= 1'b0;
+        paused_r    <= 1'b0;
+    end else begin
+        pause_btn_d <= pause_btn;
+        if( !in_game )
+            paused_r <= 1'b0;
+        else if( pause_btn & ~pause_btn_d & dip_pause )
+            paused_r <= ~paused_r;
+    end
+end
+wire        game_run = dip_pause & ~paused_r;
+wire signed [15:0] ym_l_raw, ym_r_raw;
+wire signed [10:0] pcm_l_raw, pcm_r_raw;
+wire signed [ 9:0] vlm_raw;
+assign ym_l  = paused_r ? 16'sd0 : ym_l_raw;
+assign ym_r  = paused_r ? 16'sd0 : ym_r_raw;
+assign pcm_l = paused_r ? 11'sd0 : pcm_l_raw;
+assign pcm_r = paused_r ? 11'sd0 : pcm_r_raw;
+assign vlm   = paused_r ? 10'sd0 : vlm_raw;
+
+// Konami Code, Life Force (Japan) only (btn3 layout + setting):
+// detector/grant FSM in jtsala_konami, state tracking and the
+// borrowed RAM port in jtsala_main. The press window is suspended
+// while button-paused so the code can be entered calmly; the
+// grant sequence then runs on resume.
+wire        konami_on = btn3 & ~dipsw_eff[30];
+wire        rearm_a, rearm_b;
+wire [ 7:0] owned_a, owned_b, opt_count;
+wire        inj_grant, inj_active, inj_we;
+wire [13:0] inj_addr;
+wire [ 7:0] inj_data;
+wire        konami_power_a, konami_power_b;
 
 // Coin/start exactly as the working Nemesis core wires them (active-low
 // shell lines inverted into the active-high IN0 byte): coin[0]/coin[1]
@@ -316,13 +366,38 @@ jtsala_power_guard u_power_b(
 assign in1 = { dipsw_eff[19],
                btn3 ? missile_a : 1'b0,
                btn3 ? shot_a : missile_a,
-               btn3 ? power_a : shot_a,
+               btn3 ? (power_a | konami_power_a) : shot_a,
                ~joy_a[2], ~joy_a[3], ~joy_a[0], ~joy_a[1] };
 assign in2 = { 1'b0,
                btn3 ? missile_b : 1'b0,
                btn3 ? shot_b : missile_b,
-               btn3 ? power_b : shot_b,
+               btn3 ? (power_b | konami_power_b) : shot_b,
                ~joy_b[2], ~joy_b[3], ~joy_b[0], ~joy_b[1] };
+
+jtsala_konami u_konami(
+	.rst        ( rst_int    ),
+	.clk        ( clk        ),
+	.pxl_cen    ( pxl_cen    ),
+	.frame_tick ( frame_tick ),
+	.enable     ( konami_on & in_game & dip_pause &
+	              dipsw_eff[18] & service ),
+	.hold_timer ( paused_r   ),
+	.rearm_a    ( rearm_a    ),
+	.rearm_b    ( rearm_b    ),
+	.joy_a      ( joy_a      ),
+	.joy_b      ( joy_b      ),
+	.owned_a    ( owned_a    ),
+	.owned_b    ( owned_b    ),
+	.opt_count  ( opt_count  ),
+	.grant      ( inj_grant  ),
+	.inj_active ( inj_active ),
+	.inj_addr   ( inj_addr   ),
+	.inj_data   ( inj_data   ),
+	.inj_we     ( inj_we     ),
+	.power_a    ( konami_power_a ),
+	.power_b    ( konami_power_b ),
+	.triggered  (            )
+);
 
 // ---------------------------------------------------------------------------
 // Main board
@@ -383,7 +458,18 @@ jtsala_main u_main(
 	.dipsw               ( dipsw_eff[23:0]   ),
 	.start_stage         ( start_stage       ),
 	.start_loop          ( start_loop        ),
-	.dip_pause           ( dip_pause        ),
+	.dip_pause           ( game_run         ),
+	.in_game             ( in_game          ),
+	.rearm_a             ( rearm_a          ),
+	.rearm_b             ( rearm_b          ),
+	.owned_a             ( owned_a          ),
+	.owned_b             ( owned_b          ),
+	.opt_count           ( opt_count        ),
+	.inj_grant           ( inj_grant        ),
+	.inj_active          ( inj_active       ),
+	.inj_addr            ( inj_addr         ),
+	.inj_data            ( inj_data         ),
+	.inj_we              ( inj_we           ),
 	.debug_bus           ( debug_bus        ),
 	.st_dout             ( st_main          )
 );
@@ -497,9 +583,9 @@ jtsala_gx400a_video u_video(
 jtsala_sound u_sound(
 	.clk              ( clk               ),
 	.rst              ( rst_int           ),
-	.cen_3p5          ( cen_3p5           ),
-	.cen_1p7          ( cen_1p7           ),
-	.cpu_cen          ( sndcpu_cen        ),
+	.cen_3p5          ( cen_3p5 & ~paused_r  ),
+	.cen_1p7          ( cen_1p7 & ~paused_r  ),
+	.cpu_cen          ( sndcpu_cen & ~paused_r ),
 
 	.sndcode          ( sndcode           ),
 	.sndint           ( sndint            ),
@@ -518,11 +604,11 @@ jtsala_sound u_sound(
 	.k007232_data     ( k007232_data      ),
 	.k007232_ok       ( k007232_ok        ),
 
-	.ym_l             ( ym_l              ),
-	.ym_r             ( ym_r              ),
-	.pcm_l            ( pcm_l             ),
-	.pcm_r            ( pcm_r             ),
-	.vlm              ( vlm               ),
+	.ym_l             ( ym_l_raw          ),
+	.ym_r             ( ym_r_raw          ),
+	.pcm_l            ( pcm_l_raw         ),
+	.pcm_r            ( pcm_r_raw         ),
+	.vlm              ( vlm_raw           ),
 
 	.debug_bus        ( debug_bus         ),
 	.st_dout          ( st_sound          )

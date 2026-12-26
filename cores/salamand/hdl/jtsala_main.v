@@ -92,6 +92,19 @@ module jtsala_main
     input  [ 2:0] start_stage,  // Start Stage select: 0 = stage 1 .. 5 = stage 6
     input  [ 1:0] start_loop,   // Start Loop select:  0 = loop 1 .. 3 = loop 4
     input         dip_pause,
+    // Konami Code (Life Force (Japan) only, jtsala_konami in the
+    // shell): game state tracking + borrowed work-RAM high lane.
+    output        in_game,
+    output        rearm_a,
+    output        rearm_b,
+    output [ 7:0] owned_a,
+    output [ 7:0] owned_b,
+    output [ 7:0] opt_count,
+    output        inj_grant,
+    input         inj_active,
+    input  [13:0] inj_addr,
+    input  [ 7:0] inj_data,
+    input         inj_we,
 
     input  [ 7:0] debug_bus,
     output [ 7:0] st_dout,
@@ -425,6 +438,44 @@ wire [15:0] ram_din = loop_sub  ? { 6'b0, start_loop, cpu_dout[7:0] } :
                       stage_sub ? { 5'b0, start_stage_clamped, cpu_dout[7:0] } :
                                   cpu_dout;
 
+// Konami Code state tracking. in_game follows the $80047 flag
+// writes (1 = new game, 0 = game over); the owned-equipment bytes
+// ($80389 player 1 / $803c9 player 2, odd = low lane) and the
+// shared Option count ($800ae, even = high lane) are shadowed
+// from CPU writes. A write of 0 to an owned byte is the death
+// strip (68000 sim 2026-12-26, pc $66c2) and re-arms that
+// player's once-per-life allowance; new game and game over
+// re-arm both. The grant FSM borrows the RAM high lane only
+// while the CPU is not accessing the work RAM.
+reg        in_game_r;
+reg [ 7:0] owned_a_r, owned_b_r, opt_count_r;
+assign in_game   = in_game_r;
+assign owned_a   = owned_a_r;
+assign owned_b   = owned_b_r;
+assign opt_count = opt_count_r;
+assign inj_grant = workram_cs_n;
+wire owned_a_wr = workram_wr & ~lds_n & cpu_addr == 23'h401c4; // $80389
+wire owned_b_wr = workram_wr & ~lds_n & cpu_addr == 23'h401e4; // $803c9
+wire opt_wr     = workram_wr & ~uds_n & cpu_addr == 23'h40057; // $800ae
+assign rearm_a = arm_wr | disarm_wr |
+                 (owned_a_wr & cpu_dout[7:0] == 8'd0);
+assign rearm_b = arm_wr | disarm_wr |
+                 (owned_b_wr & cpu_dout[7:0] == 8'd0);
+always @(posedge clk) begin
+    if( rst ) begin
+        in_game_r   <= 1'b0;
+        owned_a_r   <= 8'd0;
+        owned_b_r   <= 8'd0;
+        opt_count_r <= 8'd0;
+    end else begin
+        if( arm_wr )    in_game_r <= 1'b1;
+        if( disarm_wr ) in_game_r <= 1'b0;
+        if( owned_a_wr ) owned_a_r <= cpu_dout[7:0];
+        if( owned_b_wr ) owned_b_r <= cpu_dout[7:0];
+        if( opt_wr )     opt_count_r <= cpu_dout[15:8];
+    end
+end
+
 // ---------------------------------------------------------------------------
 // Instances
 // ---------------------------------------------------------------------------
@@ -497,9 +548,9 @@ jtframe_ram #( .AW(14) ) u_ram_lo(
 jtframe_ram #( .AW(14) ) u_ram_hi(
 	.clk    ( clk                        ),
 	.cen    ( 1'b1                         ),
-	.addr   ( cpu_addr[14:1]               ),
-	.data   ( ram_din[15:8]                ),
-	.we     ( ram_hi_we ),
+	.addr   ( inj_active ? inj_addr : cpu_addr[14:1] ),
+	.data   ( inj_active ? inj_data : ram_din[15:8]   ),
+	.we     ( ram_hi_we | (inj_active & inj_we)       ),
 	.q      ( ram_hi_dout                  )
 );
 
@@ -574,6 +625,13 @@ assign pal_cpu_addr = 11'd0;
 assign pal_cpu_din  = 16'd0;
 assign pal_cpu_we   = 2'b00;
 assign st_dout      = 8'd0;
+assign in_game      = 1'b0;
+assign rearm_a      = 1'b0;
+assign rearm_b      = 1'b0;
+assign owned_a      = 8'd0;
+assign owned_b      = 8'd0;
+assign opt_count    = 8'd0;
+assign inj_grant    = 1'b0;
 
 `endif
 
