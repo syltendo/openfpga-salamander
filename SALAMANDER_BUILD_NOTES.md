@@ -19,7 +19,7 @@ and 2-player simultaneous play.
 
 ## Disclosure — built with an AI assistant
 
-This project was carried out with an **AI assistant (an LLM: Muse, by Meta)**
+This project was carried out with **AI assistants**
 doing the technical work.
 
 The owner of this repository, Syl, is **not a developer**. He does not know
