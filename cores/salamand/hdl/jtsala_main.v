@@ -91,7 +91,23 @@ module jtsala_main
     input  [23:0] dipsw,        // [7:0]=DIPSW1 (SW1), [15:8]=DIPSW2 (SW2)
     input  [ 2:0] start_stage,  // Start Stage select: 0 = stage 1 .. 5 = stage 6
     input  [ 1:0] start_loop,   // Start Loop select:  0 = loop 1 .. 3 = loop 4
+    input         small_hitbox, // Hitbox=Small: 1 = ship half-size 1/1 (stock 4/5)
+    input         invincible,   // Hitbox=Invincible: 1 = ship flag bit 6 held clear in game
     input         dip_pause,
+    // Konami Code (Life Force (Japan) only, jtsala_konami in the
+    // shell): game state tracking + borrowed work-RAM high lane.
+    output        in_game,
+    output        in_play,    // main state 7 / substate 4: real gameplay only
+    output        rearm_a,
+    output        rearm_b,
+    output [ 7:0] owned_a,
+    output [ 7:0] owned_b,
+    output [ 7:0] opt_count,
+    output        inj_grant,
+    input         inj_active,
+    input  [13:0] inj_addr,
+    input  [ 7:0] inj_data,
+    input         inj_we,
 
     input  [ 7:0] debug_bus,
     output [ 7:0] st_dout,
@@ -120,6 +136,11 @@ wire [23:1] cpu_addr;
 wire [15:0] cpu_dout;
 reg  [15:0] cpu_din;
 wire [ 7:0] ram_hi_dout, ram_lo_dout;
+// Hitbox substitution window (declared here for the read mux
+// below; driven by the $80047 new-game/game-over writes in
+// the Start Stage section): armed from new game to game
+// over, so attract/demo reads stock in every Hitbox mode.
+reg         hitbox_armed;
 reg  [ 7:0] io_byte;
 
 // chip selects (video selects are active low, as on the Nemesis board)
@@ -301,10 +322,34 @@ assign io1_rd = io1_cs;
 // root cause of dead DIP settings, dead coin/start and silent attract
 // on hardware, proven by the full-sim IO-read log (din=fff0 for IN0
 // while in0=60). Invert them into the mux instead.
+// Hitbox read-side substitution (live, 2026-12-29): the ship
+// half-size word ($80516 P1 / $80546 P2) reads $0101 in
+// Small and the ship flag byte ($80500 / $80530) reads with
+// bit 6 clear in Invincible, while a game is running
+// (hitbox_armed). Substituting on READ, not on the spawn
+// write as before, makes a Core Settings change apply to
+// the current life at once -- write-side substitution only
+// landed at the next spawn/respawn write, which on hardware
+// read as "Hitbox does not work live" (Syl) while Weapon
+// Assist, combinational on the inputs, applied instantly.
+// Stored RAM always holds the program's own values ($0405,
+// flag $47/$57 alive, $07/$17 entry), so returning to
+// Normal restores stock reads just as fast, and attract
+// (disarmed) is stock in every mode. Byte reads ride the
+// same word lanes, so half-size/flag byte loads are covered.
+// Detail and measurements in the Hitbox section below.
+wire ship_size_rd = cpu_addr == 23'h4028b | cpu_addr == 23'h402a3;
+wire ship_flag_rd = cpu_addr == 23'h40280 | cpu_addr == 23'h40298;
+wire [15:0] ram_dout_sub =
+    hitbox_armed & small_hitbox & ship_size_rd ? 16'h0101 :
+    hitbox_armed & invincible & ship_flag_rd ?
+        { ram_hi_dout & 8'hbf, ram_lo_dout } :
+        { ram_hi_dout, ram_lo_dout };
+
 always @(*) begin
 	case( 1'b0 )
 		rom_cs_n:       cpu_din = main_data;
-		workram_cs_n:   cpu_din = { ram_hi_dout, ram_lo_dout };
+		workram_cs_n:   cpu_din = ram_dout_sub;
 		palram_cs_n:    cpu_din = { 8'hff, cpu_addr[1] ? pal_cpu_dout[7:0] : pal_cpu_dout[15:8] };
 		video_cs_n:     cpu_din = video_din;
 		~dipsw1_rd:     cpu_din = { 8'hff, dipsw[7:0] };
@@ -385,18 +430,23 @@ wire loop_wr    = workram_wr & ~uds_n & lds_n &
 reg stage_armed;
 reg stage_done;
 reg loop_sub_hold;
+// hitbox_armed is declared with the bus signals above (the
+// read mux needs it) and driven here with the stage arming.
 always @(posedge clk) begin
     if( rst ) begin
         stage_armed   <= 1'b0;
         stage_done    <= 1'b0;
         loop_sub_hold <= 1'b0;
+        hitbox_armed  <= 1'b0;
     end else begin
         if( arm_wr ) begin
             stage_armed <= 1'b1;
             stage_done  <= 1'b0;
+            hitbox_armed <= 1'b1;
         end else if( disarm_wr ) begin
             stage_armed <= 1'b0;
             stage_done  <= 1'b0;
+            hitbox_armed <= 1'b0;
         end else if( stage_armed & stage_done & loop_wr ) begin
             stage_armed <= 1'b0;
         end
@@ -421,9 +471,103 @@ end
 wire [2:0] start_stage_clamped = start_stage > 3'd5 ? 3'd0 : start_stage;
 wire stage_sub = stage_armed & stage_wr;
 wire loop_sub  = loop_wr & (loop_sub_hold | (stage_armed & stage_done));
+// Hitbox=Small (interact id 26, status[18] active-high, live):
+// at ship spawn the program writes half-size word $0405 to
+// $80516 (P1) / $80546 (P2), same in all five versions
+// (sim-verified 2026-12-22). Reads of that word return $0101
+// while a game is running (hitbox_armed, set by the same
+// $80047=1 new-game write that arms Start Stage, cleared at
+// game over; substitution in the read mux above), so the
+// attract/demo ship keeps stock size and a live change
+// applies to the current life at once. Measured 2026-12-26
+// (real collision routine,
+// all five versions): first byte is the horizontal half-width,
+// second byte the full vertical height, so $0101 is a 2x1 px
+// continuous box (point target kills at dx -1..+1, dy 0..+1;
+// stock $0405 is 8x5, dx -4..+4, dy -2..+3). Applies via the
+// ship-vs-grid routine to enemies, bullets and large objects
+// alike; capsule pickup (fixed 32x32), terrain, Options and
+// Force Field are untouched.
+// (Read-side substitution wires are with the CPU read mux.)
+// Hitbox=Invincible (interact id 26, status[19] active-high, live, in
+// shell): the ship object flag byte ($80500 P1 / $80530 P2)
+// bit 6 is the program's own respawn protection -- alive
+// flags are $47/$57, entry/respawn flags $07/$17 with bit 6
+// clear until the respawn timer sets it. Both death gates
+// check that bit (68000 sim, all five versions): the
+// ship-vs-grid collision (enemies, bullets, large objects /
+// boss parts) only writes the $66 death flag when bit 6 is
+// set, and the alive ship handler only calls the terrain
+// routine when bit 6 is set. Clearing bit 6 on every CPU
+// read of the two ship flag bytes while a game is running
+// (same hitbox_armed window as Small: new game to game over,
+// attract/demo and Service Mode untouched) therefore keeps
+// both ships in respawn protection for the whole game, coop
+// included, from the moment the setting changes. Capsule
+// pickup is a separate proximity routine and the Force
+// Field grant/shield state do not read the bit, so both
+// stay intact; the target of a would-be hit is not consumed
+// either. Stored RAM keeps the program's flag, so Normal
+// reads stock again immediately. (Read wires: CPU read mux.)
 wire [15:0] ram_din = loop_sub  ? { 6'b0, start_loop, cpu_dout[7:0] } :
                       stage_sub ? { 5'b0, start_stage_clamped, cpu_dout[7:0] } :
                                   cpu_dout;
+
+// Konami Code state tracking. in_game follows the $80047 flag
+// writes (1 = new game, 0 = game over); the owned-equipment bytes
+// ($80389 player 1 / $803c9 player 2, odd = low lane) and the
+// shared Option count ($800ae, even = high lane) are shadowed
+// from CPU writes. A write of 0 to an owned byte is the death
+// strip (68000 sim 2026-12-26, pc $66c2) and re-arms that
+// player's once-per-life allowance; new game and game over
+// re-arm both. The grant FSM borrows the RAM high lane only
+// while the CPU is not accessing the work RAM.
+reg        in_game_r;
+reg [ 7:0] owned_a_r, owned_b_r, opt_count_r;
+assign in_game   = in_game_r;
+// Weapon Assist window: shadow the program main state $80003
+// and substate $80005 (same addresses and values in all five
+// versions, Musashi-verified 2026-12-29 through game over).
+// Real gameplay is state 7 / substate 4 only; init is 7/0-3,
+// the ending/game-over sequence (continue countdown and name
+// entry) is 7/5 with $80047 still 1, attract/ranking/title/
+// demo are states 0-6. Turbo pulses only in_play, so holding
+// Shot/Missile at the Game Over name entry or in attract reads
+// as a plain steady press (Syl, 2026-12-29: name entry was
+// hard with turbo). Odd bytes: low lane of $80002/$80004 words.
+reg [ 7:0] main_state_r, sub_state_r;
+assign in_play   = main_state_r == 8'd7 & sub_state_r == 8'd4;
+wire main_state_wr = workram_wr & ~lds_n & cpu_addr == 23'h40001; // $80003
+wire sub_state_wr  = workram_wr & ~lds_n & cpu_addr == 23'h40002; // $80005
+assign owned_a   = owned_a_r;
+assign owned_b   = owned_b_r;
+assign opt_count = opt_count_r;
+assign inj_grant = workram_cs_n;
+wire owned_a_wr = workram_wr & ~lds_n & cpu_addr == 23'h401c4; // $80389
+wire owned_b_wr = workram_wr & ~lds_n & cpu_addr == 23'h401e4; // $803c9
+wire opt_wr     = workram_wr & ~uds_n & cpu_addr == 23'h40057; // $800ae
+assign rearm_a = arm_wr | disarm_wr |
+                 (owned_a_wr & cpu_dout[7:0] == 8'd0);
+assign rearm_b = arm_wr | disarm_wr |
+                 (owned_b_wr & cpu_dout[7:0] == 8'd0);
+always @(posedge clk) begin
+    if( rst ) begin
+        in_game_r   <= 1'b0;
+        main_state_r <= 8'd0;
+        sub_state_r  <= 8'd0;
+        owned_a_r   <= 8'd0;
+        owned_b_r   <= 8'd0;
+        opt_count_r <= 8'd0;
+    end else begin
+        if( arm_wr )    in_game_r <= 1'b1;
+        if( disarm_wr ) in_game_r <= 1'b0;
+        if( main_state_wr ) main_state_r <= cpu_dout[7:0];
+        if( sub_state_wr )  sub_state_r  <= cpu_dout[7:0];
+        if( owned_a_wr ) owned_a_r <= cpu_dout[7:0];
+        if( owned_b_wr ) owned_b_r <= cpu_dout[7:0];
+        if( opt_wr )     opt_count_r <= cpu_dout[15:8];
+    end
+end
 
 // ---------------------------------------------------------------------------
 // Instances
@@ -497,9 +641,9 @@ jtframe_ram #( .AW(14) ) u_ram_lo(
 jtframe_ram #( .AW(14) ) u_ram_hi(
 	.clk    ( clk                        ),
 	.cen    ( 1'b1                         ),
-	.addr   ( cpu_addr[14:1]               ),
-	.data   ( ram_din[15:8]                ),
-	.we     ( ram_hi_we ),
+	.addr   ( inj_active ? inj_addr : cpu_addr[14:1] ),
+	.data   ( inj_active ? inj_data : ram_din[15:8]   ),
+	.we     ( ram_hi_we | (inj_active & inj_we)       ),
 	.q      ( ram_hi_dout                  )
 );
 
@@ -574,6 +718,14 @@ assign pal_cpu_addr = 11'd0;
 assign pal_cpu_din  = 16'd0;
 assign pal_cpu_we   = 2'b00;
 assign st_dout      = 8'd0;
+assign in_game      = 1'b0;
+assign in_play      = 1'b0;
+assign rearm_a      = 1'b0;
+assign rearm_b      = 1'b0;
+assign owned_a      = 8'd0;
+assign owned_b      = 8'd0;
+assign opt_count    = 8'd0;
+assign inj_grant    = 1'b0;
 
 `endif
 

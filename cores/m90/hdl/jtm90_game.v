@@ -1,0 +1,206 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+   Bomber Man World / Bomber Man (Irem M90, 1991-1992) for the
+   Analogue Pocket. A jtframe port of Martin Donlon's MiSTer core
+   (Arcade-IremM90_MiSTer, GPL), whose board logic follows MAME's
+   m90 driver. The YM2151 (jt51) and the jtframe framework are by
+   Jotego.
+
+   Download layout of the .rom file (single stream, 8-byte jtframe
+   header first):
+     0x000008  CPU ROM    (SDRAM bank 0, up to 512 kB)
+     0x080008  GFX ROM    (SDRAM bank 1, 1 MB)
+     0x180008  samples    (SDRAM bank 2, 128 kB; moved out of BRAM
+                          to fit the Pocket's M10K budget)
+     0x1A0008  sound CPU  (core BRAM, 64 kB)   -> bram_cs bit 1
+     0x1B0008  CPU key    (core BRAM, 256 B)   -> bram_cs bit 0
+     0x1B0108  board cfg  (1 byte, latched below)
+   Everything from 0x1A0008 on is the PROM tail (JTFRAME_PROM_START):
+   the framework hands those bytes to the game itself (prom_we).
+   The SDRAM regions keep the core's own logical addressing; the
+   adapters translate the core's absolute SDRAM addresses into bus
+   word addresses. */
+
+module jtm90_game(
+    `include "jtframe_game_ports.inc" // see $JTFRAME/hdl/inc/jtframe_game_ports.inc
+);
+
+// Download ranges for the BRAM regions and the board cfg byte.
+// These live in the PROM tail of the stream (JTFRAME_PROM_START):
+// jtframe delivers PROM bytes to the game with prom_we and the
+// ABSOLUTE byte address on prog_addr, unlike SDRAM-bank writes,
+// which arrive bank-relative and word-addressed on prog_addr.
+localparam [23:0] SNDCPU_BASE = 24'h1A0008,
+                  CRYPT_BASE  = 24'h1B0008,
+                  CFG_ADDR    = 24'h1B0108;
+
+wire        ce_pix, ce_pix2;
+wire [ 7:0] m90_r, m90_g, m90_b;
+wire        m90_hs, m90_vs, m90_hb, m90_vb;
+wire [15:0] m90_al, m90_ar;
+
+wire [24:0] sdr_bg_addr_w, sdr_cpu_addr_w;
+wire [63:0] bg_dout, cpu_dout;
+wire        bg_req, bg_rdy, bg_64bit, cpu_req, cpu_rdy;
+
+// Board configuration, latched from the download stream
+// (bit7 secure, bit5 m99, bit4 rom_2mbit, bits[3:0] bank_mask).
+// Default = Bomber Man World (0xa0) until a download provides it.
+reg  [ 7:0] board_cfg = 8'ha0;
+always @(posedge clk) begin
+    if (prom_we && prog_addr == CFG_ADDR)
+        board_cfg <= prog_data;
+end
+
+assign red   = m90_r;
+assign green = m90_g;
+assign blue  = m90_b;
+assign HS    = m90_hs;
+assign VS    = m90_vs;
+assign LHBL  = ~m90_hb;
+assign LVBL  = ~m90_vb;
+assign pxl_cen  = ce_pix;
+assign pxl2_cen = ce_pix2;
+assign fm_l  = m90_al;
+assign fm_r  = m90_ar;
+assign debug_view = 8'd0;
+
+// BRAM download adapter: routes PROM-tail writes in the BRAM ranges
+// to the core's bram port, exactly like the MiSTer top's rom_loader.
+wire        in_sndcpu = prog_addr >= SNDCPU_BASE && prog_addr < CRYPT_BASE;
+wire        in_crypt  = prog_addr >= CRYPT_BASE  && prog_addr < CFG_ADDR;
+wire        bram_wr   = prom_we && (in_sndcpu || in_crypt);
+wire [19:0] bram_addr = in_sndcpu ? prog_addr - SNDCPU_BASE :
+                                    prog_addr - CRYPT_BASE;
+wire [ 4:0] bram_cs   = in_sndcpu ? 5'b00010 :
+                        in_crypt  ? 5'b00001 : 5'b00000;
+
+jtm90_sdr_adapt #(.AW(16)) u_cpu_adapt (
+    .clk       ( clk       ),
+    .rst       ( rst       ),
+    .sdr_addr  ( sdr_cpu_addr_w ),
+    .sdr_dout  ( cpu_dout  ),
+    .sdr_req   ( cpu_req   ),
+    .sdr_rdy   ( cpu_rdy   ),
+    .sdr_64bit ( 1'b1      ),
+    .base      ( 25'h000000 ),
+    .bus_cs    ( cpu_cs    ),
+    .bus_addr  ( cpu_addr  ),
+    .bus_data  ( cpu_data  ),
+    .bus_ok    ( cpu_ok    )
+);
+
+jtm90_sdr_adapt #(.AW(17)) u_gfx_adapt (
+    .clk       ( clk       ),
+    .rst       ( rst       ),
+    .sdr_addr  ( sdr_bg_addr_w ),
+    .sdr_dout  ( bg_dout   ),
+    .sdr_req   ( bg_req    ),
+    .sdr_rdy   ( bg_rdy    ),
+    .sdr_64bit ( bg_64bit  ),
+    .base      ( 25'h400000 ),
+    .bus_cs    ( gfx_cs    ),
+    .bus_addr  ( gfx_addr  ),
+    .bus_data  ( gfx_data  ),
+    .bus_ok    ( gfx_ok    )
+);
+
+// Sample ROM: byte-wide reader over the third SDRAM bank
+wire [16:0] sample_addr_w;
+wire [ 7:0] sample_data_w;
+wire [24:0] smp_sdr_addr;
+wire [63:0] smp_sdr_dout;
+wire        smp_sdr_req, smp_sdr_rdy;
+
+jtm90_sdr_adapt #(.AW(14)) u_smp_adapt (
+    .clk       ( clk       ),
+    .rst       ( rst       ),
+    .sdr_addr  ( smp_sdr_addr ),
+    .sdr_dout  ( smp_sdr_dout ),
+    .sdr_req   ( smp_sdr_req  ),
+    .sdr_rdy   ( smp_sdr_rdy  ),
+    .sdr_64bit ( 1'b1      ),
+    .base      ( 25'h000000 ),
+    .bus_cs    ( smp_cs    ),
+    .bus_addr  ( smp_addr  ),
+    .bus_data  ( smp_data  ),
+    .bus_ok    ( smp_ok    )
+);
+
+jtm90_smp_reader u_smp_reader (
+    .clk       ( clk       ),
+    .rst       ( rst       ),
+    .addr      ( sample_addr_w ),
+    .data      ( sample_data_w ),
+    .sdr_addr  ( smp_sdr_addr ),
+    .sdr_data  ( smp_sdr_dout ),
+    .sdr_req   ( smp_sdr_req  ),
+    .sdr_rdy   ( smp_sdr_rdy  ),
+    .sdr_64bit (             )
+);
+
+m90 u_m90 (
+    .clk_sys        ( clk           ),
+    .clk_ram        ( clk           ),
+    .reset_n        ( ~rst          ),
+    .ce_pix         ( ce_pix        ),
+    .ce_pix2        ( ce_pix2       ),
+    .board_cfg      ( board_cfg     ),
+    .z80_reset_n    ( ~rst          ),
+    .R              ( m90_r         ),
+    .G              ( m90_g         ),
+    .B              ( m90_b         ),
+    .HSync          ( m90_hs        ),
+    .VSync          ( m90_vs        ),
+    .HBlank         ( m90_hb        ),
+    .VBlank         ( m90_vb        ),
+    .AUDIO_L        ( m90_al        ),
+    .AUDIO_R        ( m90_ar        ),
+    .coin           ( coin          ),
+    .start_buttons  ( cab_1p        ),
+    // jtframe joysticks are active-low, [BUTTONS+3:0], with the same
+    // bit positions the core expects (0=right, 1=left, 2=down, 3=up,
+    // 4/5=buttons); the core's upper input bits stay inactive
+    .p1_input       ( { 4'b0000, ~joystick1 } ),
+    .p2_input       ( { 4'b0000, ~joystick2 } ),
+    .p3_input       ( 10'd0         ),
+    .p4_input       ( 10'd0         ),
+    .dip_sw         ( dipsw[23:0]   ),
+    .pause_rq       ( 1'b0          ),
+    .cpu_paused     (               ),
+    .cpu_turbo      ( 1'b0          ),
+    .sdr_bg_addr    ( sdr_bg_addr_w ),
+    .sdr_bg_dout    ( bg_dout       ),
+    .sdr_bg_req     ( bg_req        ),
+    .sdr_bg_rdy     ( bg_rdy        ),
+    .sdr_bg_64bit   ( bg_64bit      ),
+    .sdr_cpu_addr   ( sdr_cpu_addr_w ),
+    .sdr_cpu_dout   ( cpu_dout      ),
+    .sdr_cpu_req    ( cpu_req       ),
+    .sdr_cpu_rdy    ( cpu_rdy       ),
+    .clk_bram       ( clk           ),
+    .bram_wr        ( bram_wr       ),
+    .bram_data      ( prog_data     ),
+    .bram_addr      ( bram_addr     ),
+    .bram_cs        ( bram_cs       ),
+    .sample_addr_o  ( sample_addr_w ),
+    .sample_data_i  ( sample_data_w ),
+    .ioctl_download ( 1'b0          ),
+    .ioctl_index    ( 16'd0         ),
+    .ioctl_wr       ( 1'b0          ),
+    .ioctl_addr     ( 27'd0         ),
+    .ioctl_dout     ( 8'd0          ),
+    .ioctl_upload   ( 1'b0          ),
+    .ioctl_upload_index (           ),
+    .ioctl_din      (               ),
+    .ioctl_rd       ( 1'b0          ),
+    .ioctl_upload_req (             ),
+    .hs_address     ( 20'd0         ),
+    .hs_din         ( 8'd0          ),
+    .hs_dout        (               ),
+    .hs_write       ( 1'b0          ),
+    .hs_read        ( 1'b0          ),
+    .dbg_en_layers  ( 2'b11         ),
+    .dbg_solid_sprites ( 1'b0       )
+);
+
+endmodule

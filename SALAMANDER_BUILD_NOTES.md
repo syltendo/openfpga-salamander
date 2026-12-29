@@ -10,33 +10,17 @@ with a different memory map, different sound hardware (Z80 + YM2151 +
 K007232 sample chip + VLM5030 speech, instead of the K005289/K005290 pair),
 and 2-player simultaneous play.
 
-## Status (2026-12-20)
+## Status (2026-11-28)
 
-- Playable on hardware: attract with demo sound, coin/start, two
-  players, service mode, flip screen. Five versions packaged:
-  Salamander (version D), Life Force (US) and Life Force (Japan)
-  in the main menu; Salamander (version J) and Salamander
-  (Tecfri license) under Alternatives.
-- Controls: Shot on B, Missile on A, Shot+Missile on X, Coin on
-  Select, Start on Start; Life Force (Japan) also has Power-up on Y.
-  DIP switches are in Core Settings; the game has no Free Play.
-- v0.1.0 was published on 2026-12-17. v0.1.1 adds Fast Mode
-  (main CPU at 1.75x, off by default), Start Stage, Start Loop
-  and the Player 1 is ship choice, with the button layout fixed
-  per version and a plain black Home screen.
+- First Pocket build compiles clean on CI (bitstream `jtsalamand.rbf_r`).
+- ROM build and card packaging come next; the core has **not** been
+  hardware-tested yet.
 - No beta lock: this core never requires a `beta.bin`.
-- Packaging: the bitstream file must be named `bitstream.rbf_r`.
-  Analogue's APF documentation caps `cores[].filename` in
-  `core.json` at 15 characters; `salamander.rbf_r` is 16, and
-  PocketOS then fails to launch the core with "can't find
-  bitstream" (confirmed on hardware 2026-12-17 — the same
-  bitstream launches fine as `bitstream.rbf_r`, exactly 15).
-  `package-salamander.py` at the repository root builds the
-  release package with the correct name.
 
-## Disclosure — built with AI tools
+## Disclosure — built with an AI assistant
 
-This project was carried out with AI doing the technical work.
+This project was carried out with an **AI assistant (an LLM: Muse, by Meta)**
+doing the technical work.
 
 The owner of this repository, Syl, is **not a developer**. He does not know
 jtframe and did not write or modify any core code. He simply wanted to be

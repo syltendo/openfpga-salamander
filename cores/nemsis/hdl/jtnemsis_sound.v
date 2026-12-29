@@ -39,6 +39,17 @@ module jtnemsis_sound(
     input         data_n,          // Sound request (/DATA)
     input         sound_on_n,      // Sound On (/SOUND_ON)
 
+    // Gradius Pocket addition: JP board mode. The JP sound map
+    // (MAME gx400_sound_map) has an 8kB ROM and the 16kB RAM at
+    // 0x4000-0x7fff shared with the 68k, instead of the Nemesis
+    // 16kB ROM and private 2kB RAM.
+    input         jp_mode,
+    input         vblank,
+    output [13:0] sram_addr,
+    output [ 7:0] sram_din,
+    output        sram_we,
+    input  [ 7:0] sram_q,
+
     output        z80_cs,
     output [13:0] z80_addr,
     input  [ 7:0] z80_data,
@@ -69,7 +80,7 @@ module jtnemsis_sound(
 wire        cpu_rst_n, cpu_int_n, cpu_rfsh_n, cpu_mreq_n, cpu_iorq_n, cpu_rd_n, cpu_wr_n;
 wire [15:0] cpu_addr;
 reg  [ 7:0] cpu_data_in;
-wire [ 7:0] cpu_data_out, cpu_ram_data, ay7_data, ay8_data, data_ff_out;
+wire [ 7:0] cpu_data_out, ay7_data, ay8_data, data_ff_out;
 reg         rom_ce_n, ram_cs, k5289_ld1, k5289_ld2, k5289_tg1, k5289_tg2;
 reg         ay7_sel_n, ay8_sel_n, filter_ff_clk, data_oc_n;
 reg  [ 7:0] clk_div_cnt;
@@ -100,6 +111,13 @@ assign ay7_bc1  = ~|{ay7_sel_n, cpu_addr[10]};
 assign ay8_bdir = ~|{ay8_sel_n, cpu_addr[7]};
 assign ay8_bc1  = ~|{ay8_sel_n, cpu_addr[8]};
 assign ram_we = ~ram_cs & ~cpu_wr_n;
+// The Nemesis private 2kB sound RAM lives in the low 2kB of the JP
+// shared RAM: the two boards never use both at once, and the 68k
+// side of the shared RAM is idle in Nemesis mode. This saves the
+// separate audio RAM (M10K budget for the JP board mode).
+assign sram_addr  = jp_mode ? cpu_addr[13:0] : {3'b0, cpu_addr[10:0]};
+assign sram_din   = cpu_data_out;
+assign sram_we    = ram_we;
 assign cpu_irq_clear = ~&{cpu_rst_n, cpu_iorq_n};
 assign filter_addr = {cpu_addr[12], cpu_addr[11]};
 assign {rc47_en, rc33_en} = filter_control;
@@ -118,8 +136,10 @@ always @(*) begin
     reg rfsh_not_mreq, u11c_g2b_n;
 
     rfsh_not_mreq = cpu_rfsh_n & ~cpu_mreq_n;
-    rom_ce_n      = !(rfsh_not_mreq && cpu_addr[15:14] == 2'b00);
-    ram_cs        = !(rfsh_not_mreq && cpu_addr[15:13] == 3'b010);
+    rom_ce_n      = !(rfsh_not_mreq && (jp_mode ? cpu_addr[15:13] == 3'b000
+                                                : cpu_addr[15:14] == 2'b00));
+    ram_cs        = !(rfsh_not_mreq && (jp_mode ? cpu_addr[15:14] == 2'b01
+                                                : cpu_addr[15:13] == 3'b010));
     k5289_ld1     = !(rfsh_not_mreq && cpu_addr[15:13] == 3'b101);
     k5289_ld2     = !(rfsh_not_mreq && cpu_addr[15:13] == 3'b110);
     u11c_g2b_n    = !(rfsh_not_mreq && cpu_addr[15:13] == 3'b111);
@@ -136,7 +156,7 @@ end
 always @(*) begin
     case (1'b1)
         ~rom_ce_n:             cpu_data_in = z80_data;
-        ~ram_cs && ~cpu_rd_n:  cpu_data_in = cpu_ram_data;
+        ~ram_cs && ~cpu_rd_n:  cpu_data_in = sram_q;
         ~ay7_bdir && ay7_bc1:  cpu_data_in = ay7_data;
         ~ay8_bdir && ay8_bc1:  cpu_data_in = ay8_data;
         ~data_oc_n:            cpu_data_in = data_ff_out;
@@ -151,16 +171,7 @@ always @(posedge clk) begin
     end
 end
 
-// JTFRAME channel RAM, K5289, and PSG instances.
-jtframe_ram #(.AW(11)) u_audio_cpu_ram(
-    .clk  (clk),
-    .cen  (cpu_cen),
-    .addr (cpu_addr[10:0]),
-    .data (cpu_data_out),
-    .we   (ram_we),
-    .q    (cpu_ram_data)
-);
-
+// K5289 and PSG instances. (Sound CPU RAM: see sram overlay above.)
 jtnemsis_k5289 u_k5289(
     .rst_n    (cpu_rst_n),
     .clk      (clk),
@@ -265,7 +276,7 @@ T80s u_audio_cpu(
     .INT_n   (cpu_int_n),
     .IORQ_n  (cpu_iorq_n),
     .RESET_n (cpu_rst_n),
-    .NMI_n   (1'b1),
+    .NMI_n   (~(jp_mode & vblank)),   // GX400: vblank NMI to sound CPU
     .BUSRQ_n (1'b1),
     .WAIT_n  (1'b1),
     .BUSAK_n (),
@@ -286,6 +297,9 @@ T80s u_audio_cpu(
 
 assign z80_cs        = 1'b0;
 assign z80_addr      = 14'd0;
+assign sram_addr     = 14'd0;
+assign sram_din      = 8'd0;
+assign sram_we       = 1'b0;
 assign wav1_addr     = 8'd0;
 assign wav1_vol_addr = 8'd0;
 assign wav2_addr     = 8'd0;

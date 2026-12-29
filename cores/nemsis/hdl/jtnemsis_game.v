@@ -26,9 +26,19 @@ module jtnemsis_game(
 	`include "jtframe_game_ports.inc" // see $JTFRAME/hdl/inc/jtframe_game_ports.inc
 );
 
-localparam [21:0] WAV1_OFFSET = 22'h04_4000,
-                  WAV2_OFFSET = 22'h04_4100,
-                  PROM_END    = 22'h04_4200;
+// Download map (byte offsets in the .rom file):
+//   Nemesis: main 256kB @0, audio 16kB @0x40000, wave PROMs @0x44000
+//            (total 0x44200) -- unchanged, existing .rom files valid.
+//   JP Gradius: BIOS 64kB @0, maindata[0:192kB] @0x10000,
+//            audio 8kB @0x40000, maindata[192kB:256kB] @0x42000,
+//            wave PROMs @0x52000 (total 0x52200).
+// JTFRAME_PROM_START moved to 0x52000 so the JP maindata tail can
+// live in SDRAM bank 1 past the audio ROM; the Nemesis PROM bytes
+// at 0x44000 now land in bank 1 too. Board detection and wave PROM
+// loading (JP capture via prom_we, Nemesis copy back over the tail
+// bus) live in jtnemsis_prom_dl: the memgen game interface has no
+// ioctl_rom/ioctl_wr/ioctl_dout ports outside the debug-only
+// JTFRAME_IOCTL_RD, so the raw download stream is not visible here.
 
 // ---------------------------------------------------------------------------
 // Interconnection Signals
@@ -38,10 +48,17 @@ wire        cen_9, pxl_cenb, clk6, cen_3p5, cen_1p7, audio_div_cen;
 wire [  3:0] wav1_data, wav2_data;
 wire [  7:0] wav1_vol_data, wav2_vol_data;
 wire [ 7:0] wav1_addr, wav1_vol_addr, wav2_addr, wav2_vol_addr;
-wire [ 7:0] prog_addr_wave1, prog_addr_wave2;
-wire        prom_a01_we, prom_a02_we;
-wire [17:1] req_main_addr;
+wire [ 7:0] wav1_wr_addr, wav2_wr_addr;
+wire        wav1_we, wav2_we;
+wire [ 3:0] wav_wr_data;
+wire        jp_mode;
+wire [16:1] main_tail_addr;
+wire        main_tail_cs;
+wire [18:1] req_main_addr;
 wire        req_main_cs;
+wire [13:0] snd_sram_addr;
+wire [ 7:0] snd_sram_din, snd_sram_q;
+wire        snd_sram_we;
 
 wire        hflip, vflip;
 wire        inter_non, resolution_288_256;
@@ -63,10 +80,6 @@ wire        rc33_en, rc47_en;
 assign dip_flip = 0;
 assign main_cs    = req_main_cs & (~uds_n | ~lds_n);
 assign main_addr  = req_main_addr;
-assign prog_addr_wave1 = prog_addr[7:0] - WAV1_OFFSET[7:0];
-assign prog_addr_wave2 = prog_addr[7:0] - WAV2_OFFSET[7:0];
-assign prom_a01_we = prom_we && ( prog_addr >= WAV1_OFFSET ) && ( prog_addr < WAV2_OFFSET );
-assign prom_a02_we = prom_we && ( prog_addr >= WAV2_OFFSET ) && ( prog_addr < PROM_END    );
 assign status_data = debug_bus[7:6] == 2'd0 ? st_main  :
                      debug_bus[7:6] == 2'd1 ? st_sound : 8'd0;
 assign debug_view  = status_data;
@@ -87,6 +100,28 @@ always @(posedge clk or posedge rst) begin
 	else if( pxl_cen ) color_source_rgb <= color_source;
 end
 
+// JP board reset sequencing: stretch the internal reset and clear
+// the sound shared RAM in JP mode so a warm reset (DIP/setting
+// change) boots like a cold launch. See jtnemsis_jp_reset.v.
+wire        rst_int;
+wire        sram_clr;
+wire [13:0] sram_clr_addr;
+
+jtnemsis_jp_reset u_jp_reset(
+	.clk           ( clk           ),
+	.rst           ( rst           ),
+	.jp_mode       ( jp_mode       ),
+	.rst_int       ( rst_int       ),
+	.sram_clr      ( sram_clr      ),
+	.sram_clr_addr ( sram_clr_addr )
+);
+
+// Shared RAM Z80-side port, muxed to the clear engine while the
+// JP reset is held (the Z80 is in reset then and cannot use it).
+wire [13:0] main_sram_addr = sram_clr ? sram_clr_addr : snd_sram_addr;
+wire [ 7:0] main_sram_din  = sram_clr ? 8'd0          : snd_sram_din;
+wire        main_sram_we   = sram_clr ? 1'b1          : snd_sram_we;
+
 // ---------------------------------------------------------------------------
 // Clock enables. The generator derives 9.216MHz CPU, 6.144MHz pixel, and
 // 3.579545MHz audio timing from the 49.152MHz base clock. The original
@@ -96,6 +131,7 @@ end
 jtnemsis_gx400_cen u_cen(
 	.clk                 ( clk               ),
 	.vsync60             ( 1'b0              ),
+	.cpu_fast           ( ~dipsw[23]        ), // Fast On
 	.cen_12              ( pxl2_cen          ),
 	.cen_6               ( pxl_cen           ),
 	.cen_6b              ( pxl_cenb          ),
@@ -106,27 +142,51 @@ jtnemsis_gx400_cen u_cen(
 	.audio_div_cen       ( audio_div_cen     )
 );
 
+// Board detection (jp_mode) and wave PROM loading from the download
+jtnemsis_prom_dl u_prom_dl(
+	.clk            ( clk            ),
+	.rst            ( rst            ),
+	.prog_we        ( prog_we        ),
+	.prog_ba        ( prog_ba        ),
+	.prog_addr      ( prog_addr      ),
+	.prog_data      ( prog_data      ),
+	.prom_we        ( prom_we        ),
+	.ioctl_ram      ( ioctl_ram      ),
+	.main_tail_addr ( main_tail_addr ),
+	.main_tail_cs   ( main_tail_cs   ),
+	.tail_addr      ( tail_addr      ),
+	.tail_cs        ( tail_cs        ),
+	.tail_data      ( tail_data      ),
+	.tail_ok        ( tail_ok        ),
+	.jp_mode        ( jp_mode        ),
+	.wav1_wr_addr   ( wav1_wr_addr   ),
+	.wav1_we        ( wav1_we        ),
+	.wav2_wr_addr   ( wav2_wr_addr   ),
+	.wav2_we        ( wav2_we        ),
+	.wav_wr_data    ( wav_wr_data    )
+);
+
 // ** 1K (256 x 4) NiCR PROM **
 // ** [6301] @ 7A            **
-jtframe_prom #( .AW(8), .DW(4) ) u_wav1_rom(
+jtnemsis_prom_mlab #( .AW(8), .DW(4) ) u_wav1_rom(
 	.clk     ( clk             ),
 	.cen     ( 1'b1            ),
 	.rd_addr ( wav1_addr       ),
-	.wr_addr ( prog_addr_wave1 ),
-	.data    ( prog_data[3:0]  ),
-	.we      ( prom_a01_we     ),
+	.wr_addr ( wav1_wr_addr    ),
+	.data    ( wav_wr_data     ),
+	.we      ( wav1_we         ),
 	.q       ( wav1_data       )
 );
 
 // ** 1K (256 x 4) NiCR PROM **
 // ** [6301] @ 7B            **
-jtframe_prom #( .AW(8), .DW(4) ) u_wav2_rom(
+jtnemsis_prom_mlab #( .AW(8), .DW(4) ) u_wav2_rom(
 	.clk     ( clk             ),
 	.cen     ( 1'b1            ),
 	.rd_addr ( wav2_addr       ),
-	.wr_addr ( prog_addr_wave2 ),
-	.data    ( prog_data[3:0]  ),
-	.we      ( prom_a02_we     ),
+	.wr_addr ( wav2_wr_addr    ),
+	.data    ( wav_wr_data     ),
+	.we      ( wav2_we         ),
 	.q       ( wav2_data       )
 );
 
@@ -134,7 +194,7 @@ jtframe_prom #( .AW(8), .DW(4) ) u_wav2_rom(
 // PROMs @ 7A, 7B. Not a PCB ROM -- a computed constant, so it is built in
 // rather than carried by the MRA. Two readers -> two copies.
 
-jtframe_prom #( .AW(8),
+jtnemsis_prom_mlab #( .AW(8),
 	.SIMHEX("prom_vol.hex"), .SYNHEX("prom_vol.hex")) u_wav1_vol_rom(
 	.clk     ( clk                ),
 	.cen     ( 1'b1               ),
@@ -145,7 +205,7 @@ jtframe_prom #( .AW(8),
 	.q       ( wav1_vol_data      )
 );
 
-jtframe_prom #( .AW(8),
+jtnemsis_prom_mlab #( .AW(8),
 	.SIMHEX("prom_vol.hex"), .SYNHEX("prom_vol.hex")) u_wav2_vol_rom(
 	.clk     ( clk                ),
 	.cen     ( 1'b1               ),
@@ -161,7 +221,7 @@ jtframe_prom #( .AW(8),
 // ---------------------------------------------------------------------------
 
 jtnemsis_main u_main(
-	.rst                 ( rst              ),
+	.rst                 ( rst_int          ),
 	.clk                 ( clk              ),
 	.pxl_cen             ( pxl_cen          ),
 	.cen_9               ( cen_9            ),
@@ -184,10 +244,22 @@ jtnemsis_main u_main(
 	.vcs1                ( vcs1             ),
 	.vzcs                ( vzcs             ),
 
+	.jp_mode             ( jp_mode          ),
+
 	.main_addr           ( req_main_addr    ),
 	.main_cs             ( req_main_cs      ),
 	.main_data           ( main_data        ),
 	.main_ok             ( main_ok          ),
+
+	.tail_addr           ( main_tail_addr   ),
+	.tail_cs             ( main_tail_cs     ),
+	.tail_data           ( tail_data        ),
+	.tail_ok             ( tail_ok          ),
+
+	.sram2_addr          ( main_sram_addr   ),
+	.sram2_din           ( main_sram_din    ),
+	.sram2_we            ( main_sram_we     ),
+	.sram2_q             ( snd_sram_q       ),
 	.ioctl_addr          ( ioctl_addr[3:0]  ),
 	`ifdef JTFRAME_IOCTL_RD
 	.ioctl_din           ( ioctl_din        ),
@@ -215,6 +287,7 @@ jtnemsis_main u_main(
 	.coin                ( coin[1:0]        ),
 	.cab_1p              ( cab_1p[1:0]      ),
 	.dipsw               ( dipsw[23:0]      ),
+	.start_loop          ( dipsw == 32'hffff_ffff ? 2'd0 : dipsw[25:24] ), // Start Loop, 0 = loop 1
 	.service             ( service          ),
 	.dip_pause           ( dip_pause        ),
 	.debug_bus           ( debug_bus        ),
@@ -228,7 +301,7 @@ jtnemsis_main u_main(
 // Capture the source tag at the same pixel enable as main's palette RGB
 // register. Colmix delays it one master clock alongside the measured LUT.
 jtnemsis_colmix u_colmix(
-	.rst      ( rst              ),
+	.rst      ( rst_int          ),
 	.clk      ( clk              ),
 	.pxl_cen  ( pxl_cen          ),
 	.source   ( color_source_rgb ),
@@ -251,7 +324,7 @@ jtnemsis_colmix u_colmix(
 
 jtnemsis_gx400a_video u_video(
 	.clk                  ( clk                  ),
-	.rst                  ( rst                  ),
+	.rst                  ( rst_int              ),
 	.pxl_cen              ( pxl_cen              ),
 	.pxl_cenb             ( pxl_cenb             ),
 	.clk6                 ( clk6                 ),
@@ -330,10 +403,17 @@ jtnemsis_sound u_sound(
 	.cen_1p7          ( cen_1p7           ),
 	.audio_div_cen    ( audio_div_cen     ),
 
-	.rst              ( rst               ),
+	.rst              ( rst_int           ),
 	.main_db          ( sound_db          ),
 	.data_n           ( data_n            ),
 	.sound_on_n       ( sound_on_n        ),
+
+	.jp_mode          ( jp_mode           ),
+	.vblank           ( vblank            ),
+	.sram_addr        ( snd_sram_addr     ),
+	.sram_din         ( snd_sram_din      ),
+	.sram_we          ( snd_sram_we       ),
+	.sram_q           ( snd_sram_q        ),
 
 	.z80_cs           ( audio_cs          ),
 	.z80_addr         ( audio_addr        ),

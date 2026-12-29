@@ -53,10 +53,31 @@ module jtnemsis_main
     output        vcs1,
     output        vzcs,
 
-    output [17:1] main_addr,
+    // Gradius Pocket addition: JP board mode (Japanese Gradius ROM
+    // version on GX400 + GX456 addon board), auto-detected from the
+    // downloaded ROM size in the game shell. Low = Nemesis board,
+    // behavior identical to the stock core.
+    input         jp_mode,
+
+    output [18:1] main_addr,
     output        main_cs,      // Active high SDRAM request.
     input  [15:0] main_data,
     input         main_ok,
+
+    // JP maindata tail (last 64kB) lives in SDRAM bank 1, past the
+    // audio ROM, because the download map keeps the Nemesis offsets
+    // so existing nemesis.rom files stay valid. Second bus on bank 1.
+    output [16:1] tail_addr,
+    output        tail_cs,
+    input  [15:0] tail_data,
+    input         tail_ok,
+
+    // JP sound shared RAM (16kB), Z80-side port of the dual-port
+    // RAMs below, wired through the game shell to the sound module.
+    input  [13:0] sram2_addr,
+    input  [ 7:0] sram2_din,
+    input         sram2_we,
+    output [ 7:0] sram2_q,
 
     output        sound_on_n,
     output        data_n,
@@ -80,6 +101,7 @@ module jtnemsis_main
     input  [ 1:0] coin,
     input  [ 1:0] cab_1p,
     input  [23:0] dipsw,
+    input  [ 1:0] start_loop,  // 0 = loop 1 .. 2 = loop 3 (3 clamps)
     input         service,
     input         dip_pause,
 
@@ -107,7 +129,8 @@ reg         dtack_n;
 reg  [ 2:0] ipl_n;
 wire [ 1:0] input_mux_sel;
 wire [ 7:0] input_mux_a, input_mux_b, input_mux_c, input_mux_d;
-wire        dtack_other_n, dtack_vzure_objram_n, dtack_vram_chara_n;
+wire        dtack_other_ff_n, dtack_vzure_objram_n, dtack_vram_chara_n;
+wire        dtack_other_n;
 wire        idt, vzure_objram_cs_n, vram_chara_cs_n, lanes_idle, clk6_1h_2h;
 wire        u11k_q0, u11k_q1, u11k_q2, u11k_q3;
 wire        u11k_q4, u11k_q5, u11k_q6, u11k_q7;
@@ -124,7 +147,11 @@ reg  [ 7:0] input_mux_out;
 // chip selects
 wire        prom_cs_n, ram_cs_n, chara, excs_n, pre_ram_cs_n,
             vzure, vramcs1, vramcs2, objram, color_ram, u11k_g_n, u13j_g_n,
-            afe_n, input_mux_g_n, dip1_g_n, dip2_g_n;
+            afe_n, input_mux_g_n, dip1_g_n, dip2_g_n,
+            sram_cs_n, data_cs_n, test_g_n;
+wire        sram_lo_we, sram_hi_we, addon_cs_n, addon_lo_we, addon_hi_we;
+wire [ 7:0] addon_hi_dout, addon_lo_dout;
+wire        tail_sel;
 reg         reg_ram_cs;
 wire        u11k_mmr_cs, u13j_mmr_cs;
 `ifdef SDRAM_FIX
@@ -152,8 +179,23 @@ assign clk6_1h_2h = ~|{ clk6, ~h1_n, h2 };
 assign int16_n = u11k_out[0];
 assign int32_n = u11k_out[1];
 assign vpa_n = |{ ~cpu_addr[23], as_n };
-assign main_addr = cpu_addr[17:1];
-assign main_cs = ~prom_cs_n;
+// Nemesis ROM sits at download offset 0 (256kB). JP board: BIOS at
+// offset 0 (64kB), maindata first 192kB at offset 0x10000, served
+// through the 0x80000 window; the last 64kB of maindata is in SDRAM
+// bank 1 (tail bus, bank byte offset 0x2000) to keep the Nemesis
+// download offsets unchanged.
+assign tail_sel = jp_mode & ~data_cs_n & cpu_addr[17:16] == 2'b11;
+assign main_addr = !jp_mode    ? { 1'b0, cpu_addr[17:1] } :
+                   ~data_cs_n  ? ( 18'h08000 + { 1'b0, cpu_addr[17:1] } ) :
+                                 { 3'b0, cpu_addr[15:1] };
+assign main_cs = ~prom_cs_n | ( ~data_cs_n & ~tail_sel );
+assign tail_addr = 16'h1000 + { 1'b0, cpu_addr[15:1] };
+assign tail_cs = tail_sel;
+assign sram_lo_we = &{ ~sram_cs_n, ~rnw, ~lds_n };
+assign sram_hi_we = &{ ~sram_cs_n, ~rnw, ~uds_n };
+assign addon_cs_n = excs_n | ~jp_mode | cpu_addr[15] | cpu_addr[14];
+assign addon_lo_we = &{ ~addon_cs_n, ~rnw, ~lds_n };
+assign addon_hi_we = &{ ~addon_cs_n, ~rnw, ~uds_n };
 `ifdef SDRAM_FIX
 assign udsw_n = rnw | uds_n;
 assign ldsw_n = rnw | lds_n;
@@ -197,15 +239,13 @@ assign u13j_mmr_cs = ~u13j_g_n;
 // ** 8-Bit DIP Switch                **
 // ** [DIP] @ 5G                      **
 assign input_mux_a = { 3'b0, ~cab_1p[1], ~cab_1p[0], ~service, ~coin[1], ~coin[0] };
-
 // --- Gradius Pocket additions (fork-only, not upstream) --------------------
-// 4th button (joystick bit 7, Pocket X button) = Fire+Bomb combo.
-// Turbo toggles live on spare DIP bits 19-21, exposed as Core Settings on
-// Pocket through the Interact presets. The DIP byte defaults to all-ones,
-// so the bits are active-low: 0 = turbo on, 1 = turbo off (the default).
-wire turbo_fire  = ~dipsw[19];
-wire turbo_bomb  = ~dipsw[20];
-wire turbo_combo = ~dipsw[21];
+// Optional turbo (autofire) for Fire and Bomb together, toggled by spare
+// DIP bit 19, exposed as a Core Setting on Pocket through the Interact
+// presets. The DIP word defaults to all-ones, so the bit is active-low:
+// 0 = turbo on, 1 = turbo off (the default). 3-button configuration:
+// no 4th button is declared, the input path is otherwise the stock one.
+wire turbo = ~dipsw[19];
 
 reg  [18:0] turbo_cnt;
 always @(posedge clk) begin
@@ -216,28 +256,203 @@ always @(posedge clk) begin
 end
 wire turbo_pulse = turbo_cnt[18];   // ~11.7 Hz square wave at 6.144 MHz cen
 
-wire fire1 = ( turbo_fire  ? ( joystick1[5] & turbo_pulse ) : joystick1[5] )
-           | ( turbo_combo ? ( joystick1[7] & turbo_pulse ) : joystick1[7] );
-wire bomb1 = ( turbo_bomb  ? ( joystick1[6] & turbo_pulse ) : joystick1[6] )
-           | ( turbo_combo ? ( joystick1[7] & turbo_pulse ) : joystick1[7] );
-wire fire2 = ( turbo_fire  ? ( joystick2[5] & turbo_pulse ) : joystick2[5] )
-           | ( turbo_combo ? ( joystick2[7] & turbo_pulse ) : joystick2[7] );
-wire bomb2 = ( turbo_bomb  ? ( joystick2[6] & turbo_pulse ) : joystick2[6] )
-           | ( turbo_combo ? ( joystick2[7] & turbo_pulse ) : joystick2[7] );
+// Fire+Bomb combo on the 4th button (X): merges into the raw inputs
+// (active-low: forces the bit to 0 = pressed), then the turbo gate
+// applies uniformly, so X autofires too when turbo is on.
+wire combo1 = ~joystick1[7];
+wire combo2 = ~joystick2[7];
+wire fire_raw1 = joystick1[5] & ~combo1;
+wire bomb_raw1 = joystick1[6] & ~combo1;
+wire fire_raw2 = joystick2[5] & ~combo2;
+wire bomb_raw2 = joystick2[6] & ~combo2;
+wire fire1 = turbo ? ( fire_raw1 | ~turbo_pulse ) : fire_raw1;
+wire bomb1 = turbo ? ( bomb_raw1 | ~turbo_pulse ) : bomb_raw1;
+wire fire2 = turbo ? ( fire_raw2 | ~turbo_pulse ) : fire_raw2;
+wire bomb2 = turbo ? ( bomb_raw2 | ~turbo_pulse ) : bomb_raw2;
 
 assign input_mux_b = { 1'b0, ~bomb1, ~fire1, ~joystick1[4], ~joystick1[2], ~joystick1[3], ~joystick1[0], ~joystick1[1] };
 assign input_mux_c = { 1'b0, ~bomb2, ~fire2, ~joystick2[4], ~joystick2[2], ~joystick2[3], ~joystick2[0], ~joystick2[1] };
-assign input_mux_d = dipsw[23:16];
+// DIP3 byte as the game reads it; bits 20-22 carry the Start Stage
+// selection below and are masked back to their idle (all-ones) state
+// so the game only ever sees the three real DIP3 switches.
+// Bit 23 carries the Fast setting (below), masked like 20-22.
+assign input_mux_d = dipsw[23:16] | 8'hf0;
+
+// --- Gradius Pocket additions (fork-only, not upstream) --------------------
+// Start Stage selection, exposed as a Core Setting on Pocket through
+// the Interact presets, encoded in spare DIP bits 20-22 (active-low,
+// like Turbo Fire: 111 = stage 1, the power-on default, down to
+// 001 = stage 7).
+//
+// The game tracks progress as an "area" index at work RAM 0x602cc
+// (word). A game start runs the stage-init sequence at ROM 0x282a:
+// it clears the area, loads area 0 data, queues a Bubble System
+// load, then increments the area to 1 and loads that area's data.
+// The seven stages begin at areas 1, 5, 8, 11, 15, 18 and 21 (the
+// boundary table at ROM 0x7b06). Substituting the increment's
+// result with the selected stage's first area therefore starts the
+// game on that stage with its own data, checkpoint and music path
+// intact; later areas, death respawn and continue all follow the
+// stock code from there.
+//
+// The queued load needs the same treatment. Each stage's first
+// (intro) area has no terrain; the first main area's terrain
+// segment is loaded into a work RAM buffer (0x62000 or 0x63800)
+// during the PREVIOUS stage's boss area, at its scroll checkpoint.
+// The intro checkpoint load only fetches graphics/palette/object
+// data. At a stock game start the area 0 load parameters
+// (0x602c1 = 1 selects buffer 0x62000, 0x602d0 = 4 selects the
+// load record) preload stage 1's segment, so jumping straight to
+// a later intro left the main area decoding a stale, empty or
+// wrong-stage terrain buffer: a wall of garbage tiles just after
+// the intro passage. Substituting the area 0 parameters with the
+// previous boss area's (buffer select + load record; the record
+// index 0x602d2 is 0 in both) makes the already-queued,
+// already-waited-on initial load preload the selected stage's
+// first terrain segment into the buffer its main area reads,
+// exactly as natural arrival (and the stock respawn reload) does.
+// Stage 1 and stage 5 parameters are identical to stock.
+//
+// Arming: the coin/start code increments the in-game flag at
+// 0x60042 from 0 to 1 when a game starts (attract mode keeps it
+// cleared, a continue increments it past 1). The first word write
+// of 1 to the area index after that is the stage-init increment.
+// Attract/demo, continue and normal area progression never arm the
+// substitution, so they behave exactly as stock.
+wire [2:0] start_stage = ~dipsw[22:20];   // 0 = stage 1 .. 6 = stage 7
+reg  [4:0] start_area;
+reg        start_c1;    // terrain buffer select of previous boss area
+reg  [7:0] start_d0;    // load record index of previous boss area
+always @(*) begin
+    case( start_stage )
+        3'd1: begin start_area = 5'd5;  start_c1 = 1'b0; start_d0 = 8'd2;  end
+        3'd2: begin start_area = 5'd8;  start_c1 = 1'b0; start_d0 = 8'd6;  end
+        3'd3: begin start_area = 5'd11; start_c1 = 1'b0; start_d0 = 8'd8;  end
+        3'd4: begin start_area = 5'd15; start_c1 = 1'b1; start_d0 = 8'd4;  end
+        3'd5: begin start_area = 5'd18; start_c1 = 1'b1; start_d0 = 8'd12; end
+        3'd6: begin start_area = 5'd21; start_c1 = 1'b1; start_d0 = 8'd14; end
+        default: begin start_area = 5'd1; start_c1 = 1'b1; start_d0 = 8'd4; end
+    endcase
+end
+
+// The JP program keeps the same variables at the same offsets in
+// the GX456 addon work RAM (in-game flag 0x70042, area index word
+// 0x702cc, load parameters 0x702c1 / 0x702d0, state byte 0x70005),
+// with the same stage areas and preload parameters (boundary table
+// at JP program 0x174ea: 1, 5, 8, 11, 15, 18, 21), verified in
+// 68000 simulation of the JP ROM. So the same substitution runs on
+// addon RAM writes in JP mode.
+wire ram_wr = &{ ~ram_cs_n, ~rnw } & ~jp_mode;
+wire addon_wr = &{ ~addon_cs_n, ~rnw } & jp_mode;
+wire arm_wr = (ram_wr   & ~lds_n & cpu_addr == 23'h30021 |
+               addon_wr & ~lds_n & cpu_addr == 23'h38021) & cpu_dout[7:0] == 8'd1;
+wire area_wr = (ram_wr   & cpu_addr == 23'h30166 |
+                addon_wr & cpu_addr == 23'h38166) & ~uds_n & ~lds_n & cpu_dout == 16'd1;
+// Area 0 load parameter writes (ROM 0x7a40 / 0x7a6a), which happen
+// after arming and before the area increment: 0x602c1 byte = 1 and
+// 0x602d0 word = 4 are the stock stage 1 preload parameters.
+wire c1_wr = (ram_wr   & cpu_addr == 23'h30160 |
+              addon_wr & cpu_addr == 23'h38160) & ~lds_n & cpu_dout[7:0] == 8'd1;
+wire d0_wr = (ram_wr   & cpu_addr == 23'h30168 |
+              addon_wr & cpu_addr == 23'h38168) & ~uds_n & ~lds_n & cpu_dout == 16'd4;
+// Disarm once gameplay is reached (state byte 0x60005 >= 4) or the
+// in-game flag is cleared, so a continue that respawns at its
+// checkpoint without the area increment cannot leave the
+// substitution armed into normal play (e.g. the area 26 -> 1 loop).
+wire disarm_wr = ~lds_n &
+    ( (ram_wr   & ((cpu_addr == 23'h30002 & cpu_dout[7:0] >= 8'd4) |
+                   (cpu_addr == 23'h30021 & cpu_dout[7:0] == 8'd0))) |
+      (addon_wr & ((cpu_addr == 23'h38002 & cpu_dout[7:0] >= 8'd4) |
+                   (cpu_addr == 23'h38021 & cpu_dout[7:0] == 8'd0))) );
+
+// Start Loop selection (dipsw bits 25:24, active-high, 0 = loop 1
+// so existing default/persisted words already mean stock; the
+// all-ones pre-write sentinel is guarded in jtnemsis_game).
+// Gradius has no loop variable: difficulty derives from the
+// stages-completed counter at 0x602d7 (JP 0x702d7), cleared at
+// player init and incremented once per stage clear. Presetting
+// it to 0 / 7 / 14 reproduces loops 1 / 2 / 3 exactly -- rank
+// and suicide bullets (none / ~50% / 100%) derive from it, and a
+// natural loop transition strips power and resets the rank
+// timer, so a fresh preset start equals arriving naked at loop
+// N stage 1. Verified in 68000 simulation (World + JP, combo
+// with Start Stage, attract/continue/death untouched).
+// The counter is cleared 2-3 times in the armed window, in both
+// player blocks (P1 0x602d7, P2 0x60317; JP +0x10000), so every
+// clear-write while loop_armed is substituted, idempotently.
+// loop_armed has its own flag because the area write disarms
+// stage_armed before some of those clears.
+wire [7:0] loop_preset = start_loop == 2'd1 ? 8'd7 :
+                         start_loop == 2'd0 ? 8'd0 : 8'd14;
+wire d7_wr = ~lds_n & cpu_dout[7:0] == 8'd0 &
+    ( (ram_wr   & (cpu_addr == 23'h3016b | cpu_addr == 23'h3018b)) |
+      (addon_wr & (cpu_addr == 23'h3816b | cpu_addr == 23'h3818b)) );
+reg loop_armed;
+
+reg stage_armed;
+reg stage_sub_hold;
+always @(posedge clk) begin
+    if( rst ) begin
+        stage_armed    <= 1'b0;
+        stage_sub_hold <= 1'b0;
+        loop_armed     <= 1'b0;
+    end else begin
+        if( arm_wr )
+            loop_armed <= 1'b1;
+        else if( disarm_wr )
+            loop_armed <= 1'b0;
+        if( arm_wr )
+            stage_armed <= 1'b1;
+        else if( area_wr | disarm_wr )
+            stage_armed <= 1'b0;
+
+        // A 68000 write strobe spans several clk cycles and the RAM
+        // writes on every one of them, so keep substituting until
+        // the strobe ends; otherwise the later cycles of the same
+        // write would overwrite the area with the stock value 1.
+        if( stage_armed & area_wr )
+            stage_sub_hold <= 1'b1;
+        else if( ~area_wr )
+            stage_sub_hold <= 1'b0;
+    end
+end
+
+wire stage_sub = area_wr & (stage_armed | stage_sub_hold);
+// The parameter writes keep stage_armed set (only the area write
+// disarms), so they need no hold register across their strobe.
+wire [15:0] ram_din = loop_armed & d7_wr   ? { cpu_dout[15:8], loop_preset } :
+                      stage_sub            ? { 11'd0, start_area } :
+                      stage_armed & c1_wr  ? { cpu_dout[15:8], 7'd0, start_c1 } :
+                      stage_armed & d0_wr  ? { 8'd0, start_d0 } :
+                                             cpu_dout;
+wire [15:0] addon_din = ram_din;   // same substitution, JP addon RAM
 
 assign input_mux_sel = cpu_addr[2:1];
+
+// The Nemesis board's optocouplers make its input ports active
+// high, and its program reads them as-is. The GX400 board has no
+// optocouplers: its ports are active low (MAME's KONAMI8 macros),
+// and the JP program inverts IN0 right after reading it (program
+// RAM 0x11606: not.b d7). Feeding the JP board the Nemesis
+// polarity reads as every input pressed at once: the game starts
+// on coin (start held), fires and triggers the power-up by
+// itself, and directions cancel/invert. So invert the input
+// ports in JP mode; the DIP3 byte (mux_d) is not an input port
+// and keeps its polarity on both boards. The service bit
+// (mux_a[2]) is the exception: it is already active low on the
+// Nemesis board (no optocoupler on that line), so it passes
+// through unchanged.
+wire [7:0] mux_a = jp_mode ? input_mux_a ^ 8'hfb : input_mux_a;
+wire [7:0] mux_b = jp_mode ? ~input_mux_b : input_mux_b;
+wire [7:0] mux_c = jp_mode ? ~input_mux_c : input_mux_c;
 
 // ** 4 x Dual 4-to-1 Line Multiplexer **
 // ** [LS253] @ 3E, 3F, 3G, 3J         **
 always @(*) begin
 	case( input_mux_sel )
-		2'b00: input_mux_out = input_mux_a;
-		2'b01: input_mux_out = input_mux_b;
-		2'b10: input_mux_out = input_mux_c;
+		2'b00: input_mux_out = mux_a;
+		2'b01: input_mux_out = mux_b;
+		2'b10: input_mux_out = mux_c;
 		2'b11: input_mux_out = input_mux_d;
 	endcase
 end
@@ -304,15 +519,21 @@ end
 always @(*) begin
 	case( 1'b0 )
 		prom_cs_n:      cpu_din = main_data;
+		data_cs_n:      cpu_din = tail_sel ? tail_data : main_data;
 		ram_cs_n:       cpu_din = { ram_hi_dout, ram_lo_dout };
+		sram_cs_n:      cpu_din = { 8'h00, sram_dout };
+		addon_cs_n:     cpu_din = { addon_hi_dout, addon_lo_dout };
 		color_ram:      cpu_din = pal_cpu_dout;
 		dip1_g_n:       cpu_din = { 8'h00, dipsw[7:0] };
 		dip2_g_n:       cpu_din = { 8'h00, dipsw[15:8] };
+		test_g_n:       cpu_din = { 8'h00, input_mux_d };
 		input_mux_g_n:  cpu_din = { 8'h00, input_mux_out };
 		u11k_g_n:       cpu_din = { 8'h00, u11k_out };
 		u13j_g_n:       cpu_din = { 8'h00, u13j_out };
 		video_cs_n:     cpu_din = video_din;
-		default:        cpu_din = 16'hffff;
+		default:        cpu_din = jp_mode & cpu_addr[23:12] == 12'h05d
+		                        ? 16'h0000   // 0x5d000 sound status, bit 0 clear
+		                        : 16'hffff;
 	endcase
 end
 
@@ -356,9 +577,23 @@ end
 // 
 // ** Dual 4-Line to 1-Line Data Selector/Multiplexer **
 // ** [LS153] @ 16E                                   **
+// --- Gradius Pocket addition: Fast setting ---------------------------
+// Spare DIP bit 23, active-low like Turbo Fire / Start Stage:
+// 1 = Off (power-on default, stock timing), 0 = On.
+// On = CPU at 1.625x (see jtnemsis_gx400_cen, wired in the game
+// shell from the same bit) plus zero-wait DTACK for the RAM/IO region
+// below. Stock, that region waits for the next clk6 edge (the 17E top
+// flop), so a faster CPU would spend part of its gain waiting on video
+// edges; combinational lanes_idle removes that wait, as already proven
+// on Salamander. PROM still waits for SDRAM, scroll/object and
+// video/char RAM keep their video-timed paths. Game speed is
+// frame-locked, so this only recovers dropped frames.
+wire fast_cpu = ~dipsw[23];
+assign dtack_other_n = fast_cpu ? lanes_idle : dtack_other_ff_n;
+
 always @(*) begin
-	case( { prom_cs_n, vzure_objram_cs_n, vram_chara_cs_n } )
-		3'b011:  dtack_n = ( lanes_idle | ~main_ok ); // PROM (add ROM OK signal to wait for SDRAM ready)
+	case( { prom_cs_n & data_cs_n, vzure_objram_cs_n, vram_chara_cs_n } )
+		3'b011:  dtack_n = ( lanes_idle | ~(tail_sel ? tail_ok : main_ok) ); // PROM (add ROM OK signal to wait for SDRAM ready)
 		3'b101:  dtack_n = dtack_vzure_objram_n;   // VZURE or OBJRAM
 		3'b110:  dtack_n = dtack_vram_chara_n;     // VRAMCS1-2, CHARA
 		default: dtack_n = dtack_other_n;
@@ -377,8 +612,27 @@ end
 
 // ** 10–Line to 4-Line Priority Encoder **
 // ** [LS147] @ 16F                      **
+// JP board IRQ4: the GX400 BIOS copies maindata chunks into program
+// RAM from the IRQ4 handler (vector 0x70), one 128-byte chunk per
+// interrupt, gated by latch bit u13j_q7 (written at 0x5e00e). The
+// stock Nemesis board never raises IRQ4. MAME fires it at scanline
+// 120; the falling edge of vblank (start of active display) is the
+// closest existing timing signal and the copy timing is not
+// critical. The handler clears the enable bit on entry and
+// re-enables it while chunks remain, which clears the request.
+reg vblank_d, irq4_req;
+always @(posedge clk) begin
+    vblank_d <= vblank;
+    if( rst | ~jp_mode | ~u13j_out[7] )
+        irq4_req <= 1'b0;
+    else if( vblank_d & ~vblank )
+        irq4_req <= 1'b1;
+end
+
 always @(*) begin
-	if( ~u16f_d2 & dip_pause )
+	if( irq4_req & dip_pause )
+		ipl_n = 3'b011;
+	else if( ~u16f_d2 & dip_pause )
 		ipl_n = 3'b101;
 	else if( ~u16f_d1 & dip_pause )
 		ipl_n = 3'b110;
@@ -434,11 +688,15 @@ jtnemsis_68k_addr_dec u_addr_dec(
 	.lds_n          ( lds_n          ),
 	.uds_n          ( uds_n          ),
 	.cpu_addr       ( cpu_addr       ),
+	.jp_mode        ( jp_mode        ),
 
 	.prom_cs_n      ( prom_cs_n      ),
 	.chara          ( chara          ),
 	.excs_n         ( excs_n         ),
 	.ram_cs_n       ( pre_ram_cs_n   ),
+	.sram_cs_n      ( sram_cs_n      ),
+	.data_cs_n      ( data_cs_n      ),
+	.test_g_n       ( test_g_n       ),
 	.vzure          ( vzure          ),
 	.vramcs1        ( vramcs1        ),
 	.vramcs2        ( vramcs2        ),
@@ -461,7 +719,7 @@ jtframe_ff u_17e_top(
 	.set     ( lanes_idle        ),
 	.clr     ( 1'b0         ),
 	.din     ( lanes_idle        ),
-	.q       ( dtack_other_n ),
+	.q       ( dtack_other_ff_n ),
 	.qn      (              )
 );
 
@@ -513,22 +771,63 @@ jtframe_ff u_17f_bottom(
 	.qn      (          )
 );
 
-jtframe_ram #( .AW(14) ) u_ram_lo(
+// Work RAM: 32kB on Nemesis (0x60000), 64kB program RAM on the JP
+// board (0x10000). One 64kB RAM serves both; Nemesis addresses only
+// the low half, exactly as before.
+jtframe_ram #( .AW(15) ) u_ram_lo(
 	.clk    ( clk                        ),
 	.cen    ( 1'b1                         ),
-	.addr   ( cpu_addr[14:1]               ),
-	.data   ( cpu_dout[ 7:0]               ),
+	.addr   ( { jp_mode & cpu_addr[15], cpu_addr[14:1] } ),
+	.data   ( ram_din[ 7:0]                ),
 	.we     ( ram_lo_we ),
 	.q      ( ram_lo_dout                  )
 );
 
-jtframe_ram #( .AW(14) ) u_ram_hi(
+jtframe_ram #( .AW(15) ) u_ram_hi(
 	.clk    ( clk                        ),
 	.cen    ( 1'b1                         ),
-	.addr   ( cpu_addr[14:1]               ),
-	.data   ( cpu_dout[15:8]               ),
+	.addr   ( { jp_mode & cpu_addr[15], cpu_addr[14:1] } ),
+	.data   ( ram_din[15:8]                ),
 	.we     ( ram_hi_we ),
 	.q      ( ram_hi_dout                  )
+);
+
+// JP addon (GX456) work RAM, 16kB at 0x70000.
+jtframe_ram #( .AW(13) ) u_addon_lo(
+	.clk    ( clk                        ),
+	.cen    ( 1'b1                         ),
+	.addr   ( cpu_addr[13:1]               ),
+	.data   ( addon_din[ 7:0]              ),
+	.we     ( addon_lo_we ),
+	.q      ( addon_lo_dout                )
+);
+
+jtframe_ram #( .AW(13) ) u_addon_hi(
+	.clk    ( clk                        ),
+	.cen    ( 1'b1                         ),
+	.addr   ( cpu_addr[13:1]               ),
+	.data   ( addon_din[15:8]              ),
+	.we     ( addon_hi_we ),
+	.q      ( addon_hi_dout                )
+);
+
+// JP sound shared RAM, 16kB byte-wide dual-port. Hardware mapping
+// (MAME sound_sharedram_word_r/w): 68k word W at 0x20000+2W holds
+// Z80 byte W in its low byte; the high byte is not stored. The JP
+// program uploads sound data with movep to odd addresses, which
+// only lands correctly under this mapping.
+wire [7:0] sram_dout;
+jtframe_dual_ram #( .AW(14), .DW(8) ) u_sram(
+	.clk0   ( clk            ),
+	.data0  ( cpu_dout[ 7:0] ),
+	.addr0  ( cpu_addr[14:1] ),
+	.we0    ( sram_lo_we     ),
+	.q0     ( sram_dout      ),
+	.clk1   ( clk            ),
+	.data1  ( sram2_din      ),
+	.addr1  ( sram2_addr     ),
+	.we1    ( sram2_we       ),
+	.q1     ( sram2_q        )
 );
 
 `else
@@ -547,7 +846,11 @@ assign lds_n        = 1'b1;
 assign video_addr = 15'd0;
 assign video_dout = 16'd0;
 assign main_cs       = 1'b0;
-assign main_addr     = 17'd0;
+assign main_addr     = 18'd0;
+assign tail_cs       = 1'b0;
+assign tail_addr     = 16'd0;
+assign sram2_q_hi    = 8'd0;
+assign sram2_q_lo    = 8'd0;
 assign sound_on_n   = 1'b1;
 assign data_n       = 1'b1;
 assign sound_db     = 8'd0;
